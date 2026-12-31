@@ -16,6 +16,8 @@ export interface SiteFiles {
   readonly life?: number;
   /** A preview opened from an editor tab must start on that file, with any unsaved text. */
   readonly editor?: { path: string; draft?: string };
+  /** A look may share the displayed page's consent, never its file reader. */
+  preview?(entry: string): object | undefined;
 }
 
 export interface SiteState {
@@ -23,7 +25,7 @@ export interface SiteState {
   /** The page on show, or null when there is none. */
   page: string | null;
   /** What the frame is given. `turn` changes when it has to begin anew. */
-  made: { same: string; srcdoc: string; page: string; turn: number; files: readonly string[]; own: readonly string[]; theirs: readonly string[]; parts: readonly string[]; life: number | undefined } | null;
+  made: { same: string; raw?: string; srcdoc: string; page: string; turn: number; files: readonly string[]; own: readonly string[]; theirs: readonly string[]; parts: readonly string[]; life: number | undefined } | null;
   failed: string | null;
   /** What went wrong in the page: files that are not there, and what it reported. */
   wrong: readonly string[];
@@ -134,7 +136,9 @@ export class SiteView {
       const old = this.now.made;
       // The same page again would only lose what the user did in it.
       if (old && old.same === same && old.turn === this.turn) { this.set({ pages, page, failed }); return; }
-      this.set({ pages, page, failed, made: { same, srcdoc: outerPage(html, hosts), page, turn: this.turn, files: used, own, theirs, parts: made.parts, life }, wrong: made.missing.map((f) => `${f} is not there`), blocked: [], outside: null, picking: false });
+      // Only the unmodified folder bundle can establish what files a later scoped look also read.
+      const raw = this.source.given || draft ? undefined : made.html;
+      this.set({ pages, page, failed, made: { same, raw, srcdoc: outerPage(html, hosts), page, turn: this.turn, files: used, own, theirs, parts: made.parts, life }, wrong: made.missing.map((f) => `${f} is not there`), blocked: [], outside: null, picking: false });
     } catch (e) {
       if (over()) return;
       const failed = e instanceof Error ? e.message : String(e);

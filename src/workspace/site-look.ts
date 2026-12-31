@@ -42,7 +42,7 @@ async function formerDependencies(root: string, touched: readonly string[], mayR
 }
 
 /** For a run in `root`: view_image's reader, for web pages only (everything else it reads itself), and the check of the pages it made. */
-export function folderPages(root: string, window: SandboxTransport, timeoutMs = LOOK_TIMEOUT_MS): { reader: WorkspaceImageReader; pages: WebPages } {
+export function folderPages(root: string, window: SandboxTransport, timeoutMs = LOOK_TIMEOUT_MS, sessionId?: string): { reader: WorkspaceImageReader; pages: WebPages } {
   const ask = (input: Record<string, unknown>, mayRead: MayRead, signal?: AbortSignal): Promise<string> => new Promise((ok, no) => {
     const look = randomUUID();
     const over = (then: () => void): void => {
@@ -67,7 +67,8 @@ export function folderPages(root: string, window: SandboxTransport, timeoutMs = 
     window.on('disconnect', gone);
     signal?.addEventListener('abort', stopped);
     if (signal?.aborted) { stopped(); return; }
-    window.emit('site:look', { look, ...input });
+    // Only the desktop window matches a look to a chat. Never send a local folder path to a CLI tab.
+    window.emit('site:look', { look, ...input, ...(sessionId ? { sessionId, folder: root } : {}) });
   });
   const reader: WorkspaceImageReader = async (path, opts) => {
     if (!/\.html?$/i.test(path) || /^[a-z]+:\/\//i.test(path)) return null;

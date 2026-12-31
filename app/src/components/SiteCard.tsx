@@ -16,13 +16,14 @@ interface Props {
   working?: boolean;
   /** Puts words into the message box. */
   onAsk?: (text: string) => void;
+  onShow?: (path: string) => (() => void) | undefined;
 }
 
 /**
  * A website, live: from a sandbox or the open folder. It runs in a frame that reaches neither the app nor
  * the network (cloud/web/src/preview, as on the website); the agents see the same page with view_image.
  */
-export function SiteCard({ source, version, start, full = false, working = false, onAsk }: Props) {
+export function SiteCard({ source, version, start, full = false, working = false, onAsk, onShow }: Props) {
   const ask = useRef(onAsk);
   ask.current = onAsk;
   const [large, setLarge] = useState(false);
@@ -37,6 +38,7 @@ export function SiteCard({ source, version, start, full = false, working = false
   useEffect(() => { view.refresh(); }, [view, version]);
   useEffect(() => source.onWork?.(() => view.refresh()), [source, view]);
   const { made } = site;
+  useEffect(() => made ? onShow?.(made.page) : undefined, [made, onShow]);
   useEffect(() => (frame.current && made ? view.hear(frame.current) : undefined), [view, made]);
   useEffect(() => {
     if (!large) return;

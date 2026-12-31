@@ -8,6 +8,19 @@ import { snapshotFile } from '@cascade/sandbox/snapshot.js';
 
 const WAIT_MS = 20_000;
 
+interface OpenPage { folder: string; sessionId: string; path: string; source: SiteFiles }
+const open = new WeakMap<Socket, Set<OpenPage>>();
+
+/** Only a mounted preview of a saved page can lend a look its state. */
+export function showing(socket: Socket, folder: string, sessionId: string | null, path: string, source: SiteFiles) {
+  if (!sessionId || source.editor?.draft !== undefined) return;
+  const pages = open.get(socket) ?? new Set<OpenPage>();
+  open.set(socket, pages);
+  const page = { folder, sessionId, path, source };
+  pages.add(page);
+  return () => { pages.delete(page); };
+}
+
 /** `look`: the run's look at a page that these are read for (src/workspace/site-look.ts). */
 export function folderSite(socket: Socket, source: { folder: string } | { look: string }): SiteFiles {
   const ask = async <T,>(event: string, msg: object): Promise<T> => {
@@ -27,9 +40,15 @@ export const isSiteFile = (path: string): boolean => /\.(html?|css|m?js|json|svg
 /** Lets the runs of this window look at a web page they made. Returns the way to stop that. */
 export function serveLooks(socket: Socket): () => void {
   const onLook = (raw: unknown): void => {
-    const { look, ...input } = (raw ?? {}) as { look?: unknown } & Record<string, unknown>;
+    const { look, folder, sessionId, ...input } = (raw ?? {}) as Record<string, unknown>;
     if (typeof look !== 'string') return;
-    snapshotFile(folderSite(socket, { look }), input).then(
+    // The folder is only a match for consent. Reads always carry the expiring look ID.
+    const reader: SiteFiles = {
+      ...folderSite(socket, { look }),
+      preview: (path) => [...open.get(socket) ?? []].reverse().find((page) =>
+        page.folder === folder && page.sessionId === sessionId && page.path === path)?.source,
+    };
+    snapshotFile(reader, input).then(
       (snap) => socket.emit('site:looked', { look, ok: true, output: JSON.stringify(snap) }),
       (e: unknown) => socket.emit('site:looked', { look, ok: false, error: e instanceof Error ? e.message : String(e) }),
     );

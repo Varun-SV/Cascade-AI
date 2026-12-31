@@ -548,7 +548,7 @@ export class DashboardServer {
             const id = [socketId, ...this.socket.sessionViewers(sessionId)].find((id) =>
               this.socket.hasSocket(id) && (!this.desktopToken || this.isDesktopWindow(id)));
             const window = id && this.socket.transportOf(id);
-            return window ? folderPages(folder, window) : null;
+            return window ? folderPages(folder, window, undefined, sessionId) : null;
           };
           cascade.setRemoteWorkspaceMedia({
             reader: async (...args) => current()?.reader(...args) ?? null,

@@ -7,7 +7,7 @@ import { askAboutSite } from '../lib/begin-message.js';
 import { pathIn } from '../lib/changes.js';
 import { filesOf, useStarting } from '../lib/places.js';
 import { sameFolder } from '../lib/projects.js';
-import { folderSite, isSiteFile } from '../lib/site.js';
+import { folderSite, isSiteFile, showing } from '../lib/site.js';
 import { useAppSelector } from '../store/index.js';
 
 /** The websites a chat has built: in its sandboxes, and in the open folder where it changed one. */
@@ -47,8 +47,9 @@ export function ChatSites({ chat, socket, version, working }: { chat: string; so
   return (
     <>
       {boxes.map(({ place, from }, index) => <SiteCard key={place + index} source={from} version={version} working={working} onAsk={askAboutSite} />)}
-      {folder && start && (
-        <SiteCard key={workspace} source={folder} version={live ?? mine} start={start} working={working} onAsk={askAboutSite} />
+      {socket && folder && start && (
+        <SiteCard key={workspace} source={folder} version={live ?? mine} start={start} working={working} onAsk={askAboutSite}
+          onShow={(path) => showing(socket, workspace, chat, path, folder)} />
       )}
     </>
   );

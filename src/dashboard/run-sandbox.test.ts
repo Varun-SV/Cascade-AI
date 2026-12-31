@@ -255,7 +255,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
       return 'looked';
     };
     expect(await send()).toEqual({ output: 'looked' });
-    expect(seen).toEqual([{ path: 'site/index.html', width: 390 }, ['site/index.html', 'site/main.css'], ['h1{}', 'no', 'no', 'no']]);
+    expect(seen).toEqual([{ path: 'site/index.html', width: 390, folder: path.join(dir, 'project'), sessionId: 'chat' }, ['site/index.html', 'site/main.css'], ['h1{}', 'no', 'no', 'no']]);
     expect(looked[0]).toMatch(/^Showing the whole image[^]*It reported no errors\.$/);
     expect(looked[1]).toMatch(/^Error: no web page can be shown/);
     expect(shown).toHaveLength(1);

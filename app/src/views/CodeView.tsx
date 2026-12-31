@@ -7,7 +7,7 @@ import { menuAt } from '../components/ContextMenu.js';
 import { FilePreview } from '../components/FilePreview.js';
 import { MarkdownFile } from '../components/MarkdownFile.js';
 import { SiteCard } from '../components/SiteCard.js';
-import { folderSite } from '../lib/site.js';
+import { folderSite, showing } from '../lib/site.js';
 import { askAboutSite } from '../lib/begin-message.js';
 import type { Choice } from '../components/Menu.js';
 import { closeFile, editFile, isEdited, keepFile, openFile, refreshFiles, saveAndClose, saveFile, showAsText, showFile, takeDisk, useOpenFiles } from '../lib/open-files.js';
@@ -29,6 +29,7 @@ const asText = (file: { path: string; asText?: boolean }): boolean => file.asTex
 
 export function CodeView({ socket }: { socket: Socket | null }) {
   const workspacePath = useAppSelector((s) => s.app.workspacePath);
+  const sessionId = useAppSelector((s) => s.app.sessionId);
   const codeChatVisible = useAppSelector((s) => s.app.codeChatVisible);
   const dispatch = useAppDispatch();
   const { files, active: shown } = useOpenFiles();
@@ -293,7 +294,8 @@ export function CodeView({ socket }: { socket: Socket | null }) {
             ) : preview && !page ? (
               <p role="alert" className="cx-site-said">Open the folder containing {nameOf(preview)} to preview it.</p>
             ) : active && site ? (
-              <SiteCard key={active.path} full source={site} start={site.editor.path} version={live ?? active.saved} onAsk={askAboutSite} />
+              <SiteCard key={active.path} full source={site} start={site.editor.path} version={live ?? active.saved} onAsk={askAboutSite}
+                onShow={(path) => socket ? showing(socket, workspacePath, sessionId, path, site) : undefined} />
             ) : active && active.kind !== 'text' ? (
               <FilePreview key={active.path} path={active.path} kind={active.kind} mime={active.mime} size={active.size} />
             ) : active ? (

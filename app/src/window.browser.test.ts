@@ -919,6 +919,48 @@ describe('the desktop window', () => {
     expect(backend.wasTold('site:read')).toEqual([]);
   }, 40_000);
 
+  it('uses the chat preview’s allowed host and saved state for a look in that chat and folder only', async () => {
+    const folder = '/home/v/cascade';
+    backend.hasSite({ 'shop.html': `<h1>Cart</h1>
+      <button onclick="localStorage.item='apple'; this.textContent='Added'">Add</button>
+      <script src="https://shop.test/widget.js"></script>
+      <script>console.error('Cart item', localStorage.item || 'empty')</script>` });
+    backend.changed.set('fix', [{ filePath: folder + '/shop.html', added: 4, removed: 0, made: true, parts: [] }]);
+    const w = await open();
+    let requests = 0;
+    await w.route('https://shop.test/widget.js', (route) => {
+      requests++;
+      return route.fulfill({ contentType: 'application/javascript', body: 'document.querySelector("h1").textContent="Cart ready"' });
+    });
+    await openChat(w);
+    const card = w.getByRole('region', { name: 'Website preview' });
+    await card.getByRole('button', { name: 'Allow', exact: true }).click();
+    await inside(card).getByRole('heading', { name: 'Cart ready' }).waitFor();
+    await inside(card).getByRole('button', { name: 'Add' }).click();
+    await inside(card).getByRole('button', { name: 'Added' }).waitFor();
+    expect(requests).toBe(1);
+
+    const notes = async (look: string, options: { folder?: string; sessionId?: string; press?: boolean } = {}) => {
+      backend.looksAt({ look, folder, sessionId: 'fix', path: 'shop.html', ...options });
+      const reply = () => backend.wasTold('site:looked').find((m) => m.look === look);
+      await expect.poll(() => reply()?.ok, { timeout: 15_000 }).toBe(true);
+      // Folder identity is for the preview state. Only the look authorizes file access.
+      expect(backend.wasTold('site:files').at(-1)).toEqual({ look });
+      expect(backend.wasTold('site:read').at(-1)).toEqual({ look, path: 'shop.html' });
+      return (JSON.parse(reply()!.output as string) as { notes: string }).notes;
+    };
+    for (const other of [await notes('project', { folder: '/home/v/audio' }), await notes('chat', { sessionId: 'docs' })]) {
+      expect(other).toContain('Cart item empty');
+      expect(other).toContain('shop.test');
+    }
+    expect(await notes('repair', { press: true })).toContain('shop.test');
+    expect(requests).toBe(1);
+    const same = await notes('view');
+    expect(same).toContain('Cart item apple');
+    expect(same).not.toContain('shop.test');
+    expect(requests).toBe(2);
+  }, 45_000);
+
   it('shows a web page in the Code view when asked, and looks at one for a run', async () => {
     backend.hasSite({ 'a.html': '<h1>From the folder</h1><script>throw new Error("broken")</script>' });
     const w = await open();

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { canonicalHost, checkPage, framePolicy, isHost, outerPage, readMessage } from './frame';
 import { KEPT_HERE } from './bundle';
-import { allowHosts, allowedHosts, inIt, keep, withKept } from './hosts';
+import { allowHosts, allowedHosts, forSnapshot, inIt, keep, withKept } from './hosts';
 import { pageFaults, pageNotes } from './notes';
 
 describe('what the frame may do', () => {
@@ -114,6 +114,28 @@ describe('what the frame may do', () => {
     keep(sandbox, { ...none, local: { a: '1' } }, page(['me'], ['attached/me.jpg']));
     sandbox.life = 1;
     expect(withKept(sandbox, page([], []))).toMatchObject({ html: expect.stringContaining('{"kept":null}') as string, own: [] });
+  });
+
+  it('does not pass storage from a draft, withheld file or earlier page to a restricted look', () => {
+    const displayed = {};
+    const look = { preview: () => displayed };
+    const page = { html: `<script>f("${KEPT_HERE}")</script>`, own: [], theirs: [], files: ['index.html'] };
+    const cart = { local: { item: 'apple' }, session: {}, cookies: {} };
+    const snapshot = () => forSnapshot(look, 'index.html', page, false);
+    allowHosts(displayed, ['shop.test'], []);
+    expect(snapshot().hosts).toEqual(['shop.test']);
+    expect(forSnapshot(look, 'index.html', { ...page, own: ['new data'] }, false).hosts).toEqual([]);
+    for (const raw of [undefined, page.html + '<script>private()</script>', page.html + '<p>other page</p>']) {
+      keep(displayed, cart, { ...page, raw });
+      expect(snapshot().html).not.toContain('apple');
+      // A subsequent write in the right page cannot rule out earlier contributions.
+      keep(displayed, cart, { ...page, raw: page.html });
+      expect(snapshot().html).not.toContain('apple');
+      keep(displayed, { local: {}, session: {}, cookies: {} }, page);
+    }
+    keep(displayed, cart, { ...page, raw: page.html });
+    expect(snapshot().html).toContain('apple');
+    expect(forSnapshot(look, 'index.html', page, true)).toMatchObject({ hosts: [], html: expect.not.stringContaining('apple') });
   });
 
   it('forgets every yes when the sandbox starts anew', () => {
