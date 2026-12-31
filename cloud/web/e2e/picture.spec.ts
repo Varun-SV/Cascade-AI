@@ -316,6 +316,37 @@ test('a host that was allowed is so for open connections too', async ({ page }) 
   expect(await blocked(['live.test'])).toEqual([]);
 });
 
+test('import.meta.resolve uses the original module URL and its import map', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const files = {
+    'site/index.html': `<!doctype html><script type="importmap">{"imports":{"job":"./other.js","lib/":"./assets/","classic":"./tasks/plain.js?second"},"scopes":{"./js/":{"job":"./tasks/run.js?mode=dark#one"}}}</script>
+      <pre></pre><script type="module" src="./js/main.js"></script>`,
+    'site/js/main.js': `const resolve = import.meta.resolve;
+      const ask = url => new Promise(ok => { new Worker(url, { type: 'module' }).onmessage = e => ok(e.data); });
+      let unknown = false;
+      try { resolve("unknown"); } catch (e) { unknown = e instanceof TypeError; }
+      document.querySelector('pre').textContent = [await ask(import.meta.resolve('./worker.js')), await ask(resolve('job')),
+        await new Promise(ok => { new Worker(resolve('classic')).onmessage = e => ok(e.data); }),
+        resolve('lib/' + 'cat.png?v=1'), resolve('../not-yet.js'), unknown].join(' ');`,
+    'site/js/worker.js': 'postMessage(import.meta.resolve("./near.txt"));',
+    'site/tasks/run.js': 'postMessage(import.meta.url);',
+    'site/other.js': 'postMessage("wrong scope");',
+    'site/tasks/plain.js': 'postMessage(self.location.search);',
+  };
+  await page.evaluate(async (files: Record<string, string>) => {
+    const { bundlePage, outerPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; outerPage: (html: string) => string } }).preview;
+    const { html } = await bundlePage('site/index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) });
+    const frame = document.createElement('iframe');
+    frame.title = 'Preview';
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.srcdoc = outerPage(html);
+    document.body.append(frame);
+  }, files);
+  await expect(page.frameLocator('iframe[title="Preview"]').frameLocator('iframe').locator('pre')).toHaveText('https://site.invalid/site/js/near.txt https://site.invalid/site/tasks/run.js?mode=dark#one ?second https://site.invalid/site/assets/cat.png?v=1 https://site.invalid/site/not-yet.js true');
+});
+
 test('module workers keep both URLs in a circular import, directly and inside another worker', async ({ page }) => {
   // A reply after module evaluation marks the end of each worker's messages.
   const files: Record<string, string> = {
@@ -543,6 +574,9 @@ const own: Array<[name: string, html: string]> = [
   ['a page that html puts in the middle', '<style>html{display:grid;place-items:center;min-height:100vh;background:#eee}body{margin:0;width:120px;height:60px;background:#c33;position:relative;top:9px}p{margin:10px;height:20px;background:#fff}</style><p></p>'],
   ['a page that html puts to the end', '<style>html{display:flex;justify-content:flex-end;padding:12px}body{margin:5px;width:120px;background:#c33;transform:translateX(-9px)}</style><p>Text</p>'],
   ['a page with a line and room around it', '<style>html{border:6px solid #36c;padding:10px;max-width:200px;margin:0 auto}body{background:#c33}</style><p>Text</p>'],
+  ['a scaled root with its origin at the corner', '<style>html{transform:scale(.5);transform-origin:0 0;background:#fea}body{margin:0}div{width:200px;height:200px;background:#c33}</style><div></div>'],
+  ['a translated and scaled root with an offset origin', '<style>html{width:240px;height:160px;margin:10px auto;border:4px solid #36c;transform:translate(30px,18px) scale(.5);transform-origin:50% 25%;display:grid;place-items:center}body{margin:0;width:100px;height:60px;background:#c33}div{height:18px;background:#060}</style><div></div>'],
+  ['a root with separate translate and scale', '<style>html{width:200px;height:100px;translate:25% 20%;scale:.5}body{margin:0}div{width:120px;height:80px;background:#36c}</style><div></div>'],
   ['a page whose colours are turned round', '<style>html{filter:invert(1);background:#fff}p{height:40px;background:#fc0}</style><p>Text</p>'],
   ['a page that is dark without a ground', '<style>:root{color-scheme:dark}</style><p>Text</p>'],
   ['a page that is dark by what it says of itself', '<meta name="color-scheme" content="dark"><p>Text</p><button>Go</button>'],

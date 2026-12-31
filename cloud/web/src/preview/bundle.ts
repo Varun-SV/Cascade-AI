@@ -228,14 +228,14 @@ function afterNotes(code: string): string {
 const MADE = '(';
 
 /** Where a script names another module by plain text, and what it says there: `from` to `to`, quotes included. Or its own address (OWN), or a name that is only there when it runs (MADE). */
-function importsOf(code: string): Array<{ from: number; to: number; ref: string }> {
+function importsOf(code: string): Array<{ from: number; to: number; ref: string; resolve?: boolean }> {
   if (!/\b(import|from)\b/.test(code)) return [];
-  const out: Array<{ from: number; to: number; ref: string }> = [];
+  const out: Array<{ from: number; to: number; ref: string; resolve?: boolean }> = [];
   try {
     for (const { s, e, d, n } of parse(code)[0]) {
       if (d === -2) {
-        const own = /^\.url(?![\w$])/.exec(code.slice(e, e + 5));
-        if (own) out.push({ from: s, to: e + 4, ref: OWN });
+        const own = /^\s*\.\s*(url|resolve)(?![\w$])/.exec(code.slice(e, e + 100));
+        if (own) out.push({ from: s, to: e + own[0].length, ref: OWN, resolve: own[1] === 'resolve' });
         continue;
       }
       const from = d === -1 ? s - 1 : s;
@@ -363,23 +363,38 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   };
 
   const doc = await parsePage(await textOf(entry));
-  const ownMap = doc.querySelector('script[type="importmap"]');
   type Names = Record<string, string>;
-  const names = (all: unknown): Names => Object.fromEntries(Object.entries(all && typeof all === 'object' ? all : {}).filter((e): e is [string, string] => typeof e[1] === 'string'));
-  let imports: Names = {};
-  let scopes: Array<[string, Names]> = [];
   /** As the standard compares them: a path by where it leads, any other name as it is. */
   const full = (ref: string, base: string): string => {
-    if (!/^\.{0,2}\//.test(ref)) return ref;
+    if (!/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(ref)) return ref;
     try { return new URL(ref, siteUrl(base)).href; } catch { return ref; }
   };
-  try {
-    const all = JSON.parse(ownMap?.textContent ?? '{}') as { imports?: unknown; scopes?: Record<string, unknown> };
-    imports = names(all.imports);
-    // The narrowest first.
-    scopes = Object.entries(all.scopes ?? {}).map(([where, some]): [string, Names] => [new URL(where, siteUrl(entry)).href, names(some)]).sort(([a], [b]) => (a < b ? 1 : -1));
-  } catch { /* the page's own is broken: it is no use to it either way */ }
-  ownMap?.remove();
+  // Later maps add names to the earlier ones, globally and within each scope.
+  // Compare resolved URLs, retaining the first spelling for the browser's map.
+  const maps = new Map<string, Map<string, [string, string]>>();
+  const merge = (where: string, entries: unknown): void => {
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return;
+    const names = maps.get(where) ?? new Map<string, [string, string]>();
+    for (const [name, to] of Object.entries(entries)) {
+      const key = full(name, entry);
+      if (typeof to === 'string' && !names.has(key)) names.set(key, [name, to]);
+    }
+    maps.set(where, names);
+  };
+  for (const el of doc.querySelectorAll('script[type="importmap" i]')) {
+    el.remove();
+    try {
+      const all = JSON.parse(el.textContent ?? '{}') as { imports?: unknown; scopes?: Record<string, unknown> };
+      merge('', all.imports);
+      for (const [where, some] of Object.entries(all.scopes ?? {})) {
+        try { merge(new URL(where, siteUrl(entry)).href, some); } catch { /* skip an invalid scope */ }
+      }
+    } catch { /* one broken map does not disable the others */ }
+  }
+  const imports: Names = Object.fromEntries(maps.get('')?.values() ?? []);
+  maps.delete('');
+  // The narrowest first.
+  const scopes = Array.from(maps, ([where, names]): [string, Names] => [where, Object.fromEntries(names.values())]).sort(([a], [b]) => (a < b ? 1 : -1));
   /** Where a map leads a name, or null: by the name itself, else by the longest beginning with a / at its end. */
   const inMap = (map: Names, ref: string): string | null => {
     const all = Object.entries(map).map(([name, to]) => [full(name, entry), to] as const);
@@ -429,6 +444,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const asked = new Set<string>();
   /** Whether a script loads modules by names that it makes. */
   let loose = false;
+  let resolves = false;
   // Names put together, as for the languages of a page: fetch('lang/' + language + '.json'). Then all that lies right in that folder may be meant.
   const byParts = (code: string, base = entry): ((path: string) => boolean) => {
     const parts = [...new Set([...code.matchAll(/(["'`])([^"'`\\\n$]{1,300}\/)(?:\1|\$\{)/g)].slice(0, MAX_NAMES).map((m) => find(`${m[2]!}x`, base)?.slice(0, -1)))].filter(Boolean) as string[];
@@ -455,15 +471,21 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       }
     }
     const imported = importsOf(code);
-    const makes = imported.some(({ ref }) => ref === MADE);
+    const looksUp = imported.some(({ resolve }) => resolve);
+    const makes = looksUp || imported.some(({ ref }) => ref === MADE);
     let most = MAX_NAMES;
     // A script that is not beside the page may be a worker's, and that asks for files from its own folder.
     // Another script only where one can be loaded by a name: what an import says, a map may lead elsewhere.
     if (makes || base.replace(/[^/]*$/, '') !== entry.replace(/[^/]*$/, '')) {
       for (const path of inFolders(byParts(code, base))) asked.add(path);
-      for (const [, , ref] of code.matchAll(/(["'`])([^"'`\\\n$]{1,300}\.[a-z0-9]{1,8})\1/gi)) {
+      // resolve() can name a worker or any other resource. Keep the original
+      // media type and leave unrelated import-map targets out of this lookup.
+      const literals = looksUp ? /(["'`])([^"'`\\\n$]{1,300})\1/g : /(["'`])([^"'`\\\n$]{1,300}\.[a-z0-9]{1,8})\1/gi;
+      for (const [, , ref] of code.matchAll(literals)) {
         if (!most--) break;
-        const path = !makes && /\.m?js$/i.test(ref!) ? null : find(ref!, base);
+        const mapped = looksUp ? fromMap(ref!, base, address) : null;
+        if (!mapped && !/\.[a-z0-9]{1,8}(?:[?#]|$)/i.test(ref!)) continue;
+        const path = mapped ? find(mapped.to, entry) : !makes && /\.m?js$/i.test(ref!) ? null : find(ref!, base);
         if (path !== null && sizes.has(path)) asked.add(path);
       }
     }
@@ -479,7 +501,14 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     }
     // One may stand within another: import(new URL('./a.js', import.meta.url)). So what goes around that is put in at two places, and nothing is copied.
     const edits: Array<{ from: number; to: number; put: string; own?: boolean }> = [];
-    for (const { from, to, ref } of imported) {
+    for (const { from, to, ref, resolve } of imported) {
+      if (resolve) {
+        // The browser would resolve from the generated data URL. Bind the
+        // resolver to the original module, even if a script saves it for later.
+        resolves = true;
+        edits.push({ from, to, put: `globalThis.cascadeResolve(${JSON.stringify(address)})`, own: true });
+        continue;
+      }
       if (ref === OWN) {
         // It would be the address of the data that the module is given as. Files are named from it: new URL('./a.png', import.meta.url).
         edits.push({ from, to, put: JSON.stringify(address), own: true });
@@ -844,7 +873,11 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const closed = everywhere('template[shadowrootmode="closed" i]');
   const probe = closed.length ? `cascade-root-${(await digest(await cache.get(entry)!)).slice(0, 12)}` : '';
   for (const template of closed) (template as HTMLTemplateElement).content.prepend(doc.createElement(probe));
-  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, probe, entry, assets, data, circles, loose, meta: loose || workers ? meta : {}, names: mapped ?? [], drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
+  // resolve() returns the public URL, including for names that have no file yet.
+  // import() instead needs the internal address of an already bundled module.
+  const resolutions: HarnessInput['names'] = resolves ? [...scopes, ['', imports] as [string, Names]].map(([where, map]) =>
+    [where, Object.fromEntries(Object.entries(map).map(([name, to]) => [full(name, entry), full(to, entry)]))]) : [];
+  first('script', inScript(harness({ kept: KEPT_HERE, site: SITE, mark: FILE_MARK, probe, entry, assets, data, circles, loose, meta: loose || workers ? meta : {}, resolutions, names: mapped ?? [], drawings: Object.fromEntries(collections), pages: sitePages(source.files).filter((p) => !isGiven(p)).slice(0, 500) })));
   const base = doc.createElement('base');
   // With the page's folder in it, so that an address made from it leads to the file as well (harness.ts pathOf).
   base.href = siteUrl(entry.replace(/[^/]*$/, ''));

@@ -144,6 +144,30 @@ describe('one page out of a site', () => {
     expect(order.slice(0, 2)).toEqual(['', 'importmap']);
   });
 
+  it('discovers a worker resolved beside the original module, including a mapped name', async () => {
+    const { html, files, missing } = await bundlePage('site/index.html', site({
+      'site/index.html': '<script type="importmap">{"imports":{"job":"./jobs/work.js"}}</script><script type="module" src="js/main.js"></script>',
+      'site/js/main.js': 'new Worker(import.meta.resolve("./worker.js")); new Worker(import.meta.resolve("job"));',
+      'site/js/worker.js': 'postMessage(1);', 'site/jobs/work.js': 'postMessage(2);',
+    }));
+    const map = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    expect(decoded(map['cascade-site/site/js/main.js']!)).not.toContain('import.meta.resolve');
+    expect(files).toEqual(expect.arrayContaining(['site/js/worker.js', 'site/jobs/work.js']));
+    expect(missing).toEqual([]);
+  });
+
+  it('discovers worker paths with queries and keeps resolved binary files in their own format', async () => {
+    const { html, files, missing } = await bundlePage('site/index.html', site({
+      'site/index.html': '<script type="importmap">{"imports":{"binary":"./models/cat.wasm","unused":"./unused.js"}}</script><script type="module" src="js/main.js"></script>',
+      'site/js/main.js': 'new Worker(import.meta.resolve("./worker.js?mode=dark")); fetch(import.meta.resolve("binary"));',
+      'site/js/worker.js': 'postMessage(1);', 'site/models/cat.wasm': 'raw', 'site/unused.js': 'import "./absent.js";',
+    }));
+    expect(files).toContain('site/js/worker.js');
+    expect(html).toContain('data:application/wasm;base64,cmF3');
+    expect(files).not.toContain('site/unused.js');
+    expect(missing).toEqual([]);
+  });
+
   it('uses the decoded name of escaped imports and re-exports when finding files', async () => {
     const { html, files, missing } = await bundlePage('index.html', site({
       'index.html': '<script type="module" src="js/main.js"></script>',
@@ -281,6 +305,43 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(imports['far']).toBe('https://cdn.test/far.js');
     expect(decoded(imports['cascade-site/site/js/helper.js']!)).toBe('import "cascade-site/site/vendor/a.js"; export const h = 1');
     expect(doc.querySelector('script[type=module]')!.textContent).toBe('import { h } from "cascade-site/site/js/helper.js"; import "cascade-site/site/vendor/a.js"; import "far"; import "unknown";');
+    expect(missing).toEqual([]);
+  });
+
+  it('combines import maps in order and keeps the first mapping for each normalized name', async () => {
+    const { html, files, missing } = await bundlePage('site/index.html', site({
+      'site/index.html': `<script type="importmap">{"imports":{"theme":"./first.js","./js/alias.js":"./a.js"}}</script>
+        <script type="importmap">broken</script>
+        <script type="importmap">{"imports":{"theme":"./wrong.js","/site/js/alias.js":"./wrong.js","lib/":"./library/"}}</script>
+        <script type="module" src="js/main.js"></script>`,
+      'site/js/main.js': 'import "theme"; import "./alias.js"; import "lib/part.js";',
+      'site/first.js': '1', 'site/a.js': '2', 'site/library/part.js': '3',
+    }));
+    const maps = parsed(html).querySelectorAll('script[type=importmap]');
+    expect(maps).toHaveLength(1);
+    const imports = JSON.parse(maps[0]!.textContent!).imports as Record<string, string>;
+    expect(imports['/site/js/alias.js']).toBeUndefined();
+    expect(decoded(imports['cascade-site/site/js/main.js']!)).toBe('import "cascade-site/site/first.js"; import "cascade-site/site/a.js"; import "cascade-site/site/library/part.js";');
+    expect(files).toContain('site/library/part.js');
+    expect(missing).toEqual([]);
+  });
+
+  it('merges equivalent scopes across import maps for static and computed imports', async () => {
+    const { html, missing } = await bundlePage('site/index.html', site({
+      'site/index.html': `<script type="importmap">{"scopes":{"./js/":{"a":"./first.js"}}}</script>
+        <script type="IMPORTMAP">{"imports":{"b":"./top.js"},"scopes":{"/site/js/":{"a":"./wrong.js","b":"./second.js"},"./js/deep/":{"a":"./deep.js"}}}</script>
+        <script type="module" src="js/main.js"></script>`,
+      'site/js/main.js': 'import "a"; import "b"; import(name);',
+      'site/first.js': '1', 'site/second.js': '2', 'site/deep.js': '3', 'site/top.js': '4',
+    }));
+    const imports = JSON.parse(parsed(html).querySelector('script[type=importmap]')!.textContent!).imports as Record<string, string>;
+    expect(decoded(imports['cascade-site/site/js/main.js']!)).toContain('import "cascade-site/site/first.js"; import "cascade-site/site/second.js";');
+    const given = /"names":(\[.*?\]\]),"drawings"/.exec(html)![1]!;
+    expect(JSON.parse(given)).toEqual([
+      [SITE + 'site/js/deep/', { a: 'cascade-site/site/deep.js' }],
+      [SITE + 'site/js/', { a: 'cascade-site/site/first.js', b: 'cascade-site/site/second.js' }],
+      ['', { b: 'cascade-site/site/top.js' }],
+    ]);
     expect(missing).toEqual([]);
   });
 

@@ -19,6 +19,8 @@ export interface HarnessInput {
   meta: Record<string, number[]>;
   /** For those: where the page's import map leads. Each part with the address that it counts for, '' for all. */
   names: Array<[where: string, map: Record<string, string>]>;
+  /** Original URLs for import.meta.resolve(), before replacing local files with data. */
+  resolutions: HarnessInput['names'];
   /** Of modules that import each other in a circle, by name: the text for a worker, and what stands in for it. */
   circles: Record<string, Telling & { standIn: string }>;
   /** What the pages of the site kept so far, put in when the page is shown (hosts.ts withKept). A text: nothing. */
@@ -444,19 +446,21 @@ function run(input: HarnessInput): void {
     }
     return data + '#' + encodeURIComponent(url);
   };
-  Object.defineProperty(window, 'cascadeImport', { value: (ref: unknown, base: string): string => {
+  const resolveName = (ref: unknown, base: string, maps: HarnessInput['names'], strict: boolean): string => {
     const name = String(ref);
     const address = /^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name);
     const url = address ? new URL(name, base).href : name;
     // The page's own map first, the narrowest of its parts before the others.
-    for (const [where, map] of input.names) {
+    for (const [where, map] of maps) {
       if (where && where !== base && !(where.endsWith('/') && base.startsWith(where))) continue;
-      const begin = url in map ? url : Object.keys(map).filter((one) => one.endsWith('/') && url.startsWith(one)).sort((a, b) => b.length - a.length)[0];
-      if (begin !== undefined) return moduleAt(map[begin]! + url.slice(begin.length));
+      const begin = has(map, url) ? url : Object.keys(map).filter((one) => one.endsWith('/') && url.startsWith(one)).sort((a, b) => b.length - a.length)[0];
+      if (begin !== undefined) return map[begin]! + url.slice(begin.length);
     }
-    if (!address) return name;
-    return moduleAt(url);
-  } });
+    if (strict && !address) throw new TypeError(`Cannot resolve module specifier '${name}'`);
+    return url;
+  };
+  Object.defineProperty(window, 'cascadeImport', { value: (ref: unknown, base: string) => moduleAt(resolveName(ref, base, input.names, false)) });
+  Object.defineProperty(window, 'cascadeResolve', { value: (base: string) => (ref: unknown) => resolveName(ref, base, input.resolutions, true) });
   // A worker is a script of its own, without the page's import map and without all that is done here. So its
   // modules get addresses of their own, and it is told where the site's files are, for importScripts and fetch.
   const Worker_ = window.Worker;
@@ -552,6 +556,12 @@ function run(input: HarnessInput): void {
       const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
       const to = (url: string): string => all[whole(url)] ?? all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
       Object.defineProperty(self, 'cascadeWorkerURL', { value: own });
+      // A worker has its own module URLs, without the document's import maps.
+      Object.defineProperty(self, 'cascadeResolve', { value: (base: string) => (ref: unknown) => {
+        const name = String(ref);
+        if (!/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name)) throw new TypeError(`Cannot resolve module specifier '${name}'`);
+        return new URL(name, base).href;
+      } });
       // It takes over the page's rules, and has no document that a frame could come into.
       const as = (x: string): string => x;
       (self as unknown as { trustedTypes?: { createPolicy(name: string, rules: object): void } }).trustedTypes?.createPolicy('default', { createScriptURL: as, createScript: as, createHTML: as });
@@ -1319,9 +1329,20 @@ function run(input: HarnessInput): void {
     // Said of body, it is the window that cuts off what is too large.
     if (rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible') add(body, 'overflow:visible;');
     // Where html has its body: with room or a line around it, narrower than the window, or as the only part of a grid.
-    const box = document.documentElement.getBoundingClientRect();
-    const [px, x0, y0] = [(name: string): number => parseFloat(rootStyle.getPropertyValue(name)) || 0, box.left + scrollX, box.top + scrollY];
-    if (/^(absolute|fixed)$/.test(bodyStyle.position)) { /* that goes by the window */ } else if (/^(block|flow-root)$/.test(rootStyle.display)) {
+    // A transformed root needs its original box for the origin, percentage shifts
+    // and the placement of its children. Its bounding rectangle already includes
+    // the transform. Keep the canvas background outside that box.
+    const root = document.documentElement;
+    const transformed = [rootStyle.transform, rootStyle.translate, rootStyle.rotate, rootStyle.scale, rootStyle.perspective].some((v) => v && v !== 'none');
+    const box = transformed ? { left: root.offsetLeft, top: root.offsetTop, width: root.offsetWidth, height: root.offsetHeight } : root.getBoundingClientRect();
+    const px = (name: string): number => parseFloat(rootStyle.getPropertyValue(name)) || 0;
+    const [x0, y0] = transformed ? [box.left, box.top] : [box.left + scrollX, box.top + scrollY];
+    const page = transformed ? document.createElement('div') : body;
+    if (transformed) {
+      // On the empty reference element even the default origin computes to 0 0.
+      page.setAttribute('style', styleOf(rootStyle) + `transform-origin:${rootStyle.transformOrigin};perspective-origin:${rootStyle.perspectiveOrigin};background:none;filter:none;opacity:1;overflow:visible;` + (rootStyle.display === 'block' ? 'display:flow-root;' : ''));
+      page.append(body);
+    } else if (/^(absolute|fixed)$/.test(bodyStyle.position)) { /* that goes by the window */ } else if (/^(block|flow-root)$/.test(rootStyle.display)) {
       const [left, top, right] = [x0 + px('border-left-width') + px('padding-left'), y0 + px('border-top-width') + px('padding-top'), width - x0 - box.width + px('border-right-width') + px('padding-right')];
       ground.style.cssText += `box-sizing:border-box;padding:${Math.max(0, top)}px ${Math.max(0, right)}px 0 ${Math.max(0, left)}px;`;
     } else {
@@ -1347,7 +1368,7 @@ function run(input: HarnessInput): void {
     sheet.style.cssText += `left:${Math.min(0, l)}px;top:${Math.min(0, t)}px;width:${width - Math.min(0, l) - Math.min(0, r)}px;height:${high - Math.min(0, t) - Math.min(0, b)}px;border-width:${[t, r, b, l].map((one) => `${Math.max(0, one)}px`).join(' ')};`;
     for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-blend-mode']) sheet.style.setProperty(p, from.getPropertyValue(p));
     ground.append(sheet);
-    if (['top', 'right', 'bottom', 'left'].some((side) => px(`border-${side}-width`))) {
+    if (!transformed && ['top', 'right', 'bottom', 'left'].some((side) => px(`border-${side}-width`))) {
       const line = document.createElement('div');
       line.style.cssText = `all:initial;position:absolute;z-index:-1;box-sizing:border-box;left:${x0}px;top:${y0}px;width:${box.width}px;height:${box.height}px;`;
       for (const p of props) if (/^border-/.test(p)) line.style.setProperty(p, rootStyle.getPropertyValue(p));
@@ -1355,7 +1376,7 @@ function run(input: HarnessInput): void {
     }
     // Some pages become dark by this.
     for (const p of ['filter', 'opacity']) ground.style.setProperty(p, rootStyle.getPropertyValue(p));
-    ground.append(body);
+    ground.append(page);
     const whole = document.createElement('div');
     whole.style.cssText = 'all:initial;display:block;position:relative;';
     whole.append(ground);
