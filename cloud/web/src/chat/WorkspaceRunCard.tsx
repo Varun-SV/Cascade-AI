@@ -78,7 +78,7 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
         </>
       )}
       {changed.length > 0 && <ChangedFiles files={changed} title={inSandbox ? 'Files changed in the sandbox' : 'Files changed in your workspace'} />}
-      {view && inSandbox && <InSandbox sandbox={sandboxFor(view.runId, runtime)} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} {...(onAsk ? { onAsk } : {})} />}
+      {view && inSandbox && <InSandbox sandbox={sandboxFor(view.runId, runtime)} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} working={view.status === 'attached'} {...(onAsk ? { onAsk } : {})} />}
     </div>
   );
 }
@@ -86,14 +86,14 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
 type OwnSandbox = Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life' | 'onWork'> & Partial<Pick<BrowserSandbox, 'onStatus'>>;
 
 /** What the run makes in this tab's sandbox: a website, live, and the files. Looked up again after each of its calls. */
-function InSandbox({ sandbox, version, onAsk }: { sandbox: OwnSandbox | null; version: string; onAsk?: (text: string) => void }) {
+function InSandbox({ sandbox, version, working, onAsk }: { sandbox: OwnSandbox | null; version: string; working: boolean; onAsk?: (text: string) => void }) {
   const [calls, setCalls] = useState(0);
   const key = useSandboxKey(sandbox);
   useEffect(() => sandbox?.onWork?.(() => setCalls((n) => n + 1)), [sandbox]);
   const now = `${version}:${calls}`;
   return (
     <>
-      <SitePreview sandbox={sandbox} version={now} {...(onAsk ? { onAsk } : {})} />
+      <SitePreview sandbox={sandbox} version={now} working={working} {...(onAsk ? { onAsk } : {})} />
       <SandboxFiles key={key} sandbox={sandbox} version={now} />
     </>
   );

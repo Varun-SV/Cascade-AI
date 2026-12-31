@@ -94,6 +94,61 @@ describe('attachSandboxBridge', () => {
   });
 });
 
+describe('the pages a run may have changed', () => {
+  const old = Array.from({ length: 60 }, (_, n) => `p${n}.html`);
+  async function list(site: Record<string, string>, touched?: string[]) {
+    const { socket, fire, frames } = fakeSocket();
+    const sandbox = fakeSandbox({
+      files: async () => Object.entries(site).map(([path, text]) => ({ path, size: text.length })),
+      read: vi.fn(async (path: string) => new TextEncoder().encode(site[path])),
+    });
+    attachSandboxBridge(socket, () => sandbox);
+    fire('sandbox:open', { key: 'sb:1', runtime: 'python' });
+    await tick();
+    fire('sandbox:frame', { key: 'sb:1', frame: JSON.stringify({ v: 1, t: 'call', id: 'a', tool: '_pages', input: { touched } }) });
+    await tick();
+    const result = frames().find((f) => f.id === 'a');
+    expect(result.ok).toBe(true);
+    return { pages: JSON.parse(result.output), read: sandbox.read };
+  }
+
+  it('selects only the edited HTML file before truncating a long list, in the same spelling as a snapshot', async () => {
+    const site = { ...Object.fromEntries(old.map((p) => [p, ''])), 'z.html': '', 'site/z.html': '', 'node_modules/index.html': '' };
+    const { pages, read } = await list(site, ['/home/sandbox/site/z.html', './site//z.html', 'node_modules/index.html']);
+    expect(pages).toEqual(['site/z.html']);
+    expect(read).not.toHaveBeenCalled();
+    expect((await list(site, ['missing/z.html'])).pages).toEqual([]);
+  });
+
+  it('checks a directly edited page first, then the pages using a shared asset, including relative references', async () => {
+    const site = { 'index.html': '', 'a.html': '<link href="shared/main.css">', 'shop/b.html': '<link href="../shared/main.css?dark">', 'z.html': '', 'shared/main.css': '' };
+    expect((await list(site, ['./shared/main.css', 'z.html'])).pages).toEqual(['z.html', 'a.html', 'shop/b.html']);
+  });
+
+  it('keeps a same-named script in a subfolder from displacing the index that uses it indirectly', async () => {
+    const site = {
+      'index.html': '<script src="boot.js">', 'boot.js': 'import "./app.js"', 'app.js': '',
+      'docs/index.html': '<script src="app.js">', 'docs/app.js': '',
+    };
+    expect((await list(site, ['app.js'])).pages).toEqual(['index.html']);
+  });
+
+  it('uses the root file for absolute references, falling back to a nested site’s root if absent', async () => {
+    const site = {
+      'shop/index.html': '', 'shop/details/item.html': '<link href="/main.css?dark"><script src=/app.js>',
+      'shop/main.css': '', 'shop/app.js': '', 'app.js': '',
+    };
+    expect((await list(site, ['shop/main.css'])).pages).toEqual(['shop/details/item.html']);
+    expect((await list(site, ['app.js'])).pages).toEqual(['shop/details/item.html']);
+    expect((await list(site, ['shop/app.js'])).pages).toEqual(['shop/index.html']);
+  });
+
+  it('keeps the normal page listing for scripts whose output files are unknown', async () => {
+    const site = { 'z.html': '', 'index.html': '', 'node_modules/app.html': '' };
+    for (const touched of [undefined, [], ['make.py']]) expect((await list(site, touched)).pages).toEqual(['index.html', 'z.html']);
+  });
+});
+
 describe('which sandbox a run gets', () => {
   it('passes the chat the server names and the run id it stamps, and drops malformed ones', async () => {
     const { socket, fire } = fakeSocket();

@@ -70,6 +70,7 @@ import { attachedDirFor, attachedImagesNote, imageUrlsIn, keepAttachedImages } f
 import { checklistRules, craftNotes, latestMessage, looksLikeBuildRequest } from './tiers/domain-checklists.js';
 import { plainFileLinks } from './file-links.js';
 import { acceptanceDirFor, hideFromGit } from './tiers/acceptance-checks.js';
+import { leftNote, MAX_MENDS, mendSubtask, pageFaults, sameFaults, touchesPages, type WebPages } from './tiers/page-mend.js';
 import { theWork, lookedThrough, mayLookAgain, secondLookSubtask, unfinishedNote, workTouched } from './tiers/second-look.js';
 import { openSqlite } from '../utils/sqlite.js';
 import { writeGuardedWorkspaceFile, writeRemoteWorkspaceFile } from '../tools/utils/guarded-write.js';
@@ -187,6 +188,8 @@ export class Cascade extends EventEmitter {
    * where it came from. Bounded (see ImageAssets).
    */
   private readonly imageAssets = new ImageAssets();
+  /** Opens the web pages a run made, where there is a browser for it (tiers/page-mend.ts). */
+  private webPages?: WebPages;
   private mcpClient: McpClient;
   private codeIndex?: WorkspaceIndex;
   private config: CascadeConfig;
@@ -1316,7 +1319,8 @@ export class Cascade extends EventEmitter {
    * it, and `reader` shows view_image a file there (a picture, or a page of a PDF), so the
    * run can look at what it made before delivering it. Either may be left out.
    */
-  setRemoteWorkspaceMedia(media: { mirror?: MediaMirror; reader?: WorkspaceImageReader }): void {
+  setRemoteWorkspaceMedia(media: { mirror?: MediaMirror; reader?: WorkspaceImageReader; pages?: WebPages }): void {
+    this.webPages = media.pages;
     this.mediaMirror = media.mirror;
     this.imageAssets.setReader(media.reader);
     this.registerMediaTools(this.workspacePath);
@@ -2996,6 +3000,49 @@ ${prompt}`
       });
     };
 
+    // The web pages it made are opened, and put right until nothing in them fails (tiers/page-mend.ts).
+    // Only what is left is told: that it took a second try is of no use to the user.
+    const mendPages = async (answer: string): Promise<string> => {
+      const pages = this.webPages;
+      const changedFiles = () => Object.values(workTouched(this.router, this.toolRegistry)).flat();
+      let touched = changedFiles();
+      if (!pages || !touchesPages(touched, (this.router.peekRunMemory?.()?.scriptElsewhere?.() ?? 0) > 0)) return answer;
+      const allPages = !touchesPages(touched, false);
+      const unverified = new Set<string>();
+      const check = () => pageFaults(pages, touched, options.signal, unverified).catch((err: unknown) => {
+        options.signal?.throwIfAborted();
+        this.emit('log', { level: 'warn', message: `The web pages could not be opened: ${err instanceof Error ? err.message : String(err)}`, timestamp: new Date().toISOString() });
+        return [];
+      });
+      steering?.beginPageCheck();
+      let faults = await check();
+      let attempted = false;
+      let unchanged = false;
+      for (let round = 1; round <= MAX_MENDS && faults.length && !runBreaker.reason() && !options.signal?.aborted && !this.router.isWrappingUp?.(); round++) {
+        const mend = new T3Worker(this.router, this.toolRegistry, 'root');
+        mend.setHierarchyContext('The work is done, and its web pages were opened. You put right what went wrong in them. There is no manager in this run.');
+        if (identityPrompt) mend.setSystemPromptOverride(identityPrompt);
+        if (this.store) mend.setStore(this.store, taskId);
+        mend.setPermissionEscalator(escalator);
+        if (toolCreator) mend.setToolCreator(toolCreator);
+        bindTierEvents(mend);
+        // The worker includes existing changes in its first prompt and reads new ones as they arrive.
+        steering?.attach(mend);
+        const result = await mend.execute({ ...mendSubtask(faults, rootPrompt, round, unchanged), parentT2: 'root', askedFor: '' }, taskId, options.signal);
+        attempted = true;
+        for (const file of result.wrote ?? []) wrote.add(file);
+        steering?.beginPageCheck();
+        const before = faults;
+        for (const { page } of before) unverified.add(page);
+        // A repair may change a shared script. Keep checking all pages for a script-only run.
+        if (!allPages) touched = changedFiles();
+        faults = await check();
+        unchanged = sameFaults(before, faults);
+      }
+      const note = leftNote(faults, attempted, unverified);
+      return note ? `${answer}\n\n---\n\n${note}` : answer;
+    };
+
     // Somebody who did not make it goes over what was made (tiers/second-look.ts), and says under
     // the answer what was put right. A Thorough run has it as a section of its own.
     const lookAgain = async (answer: string): Promise<string> => {
@@ -3192,6 +3239,7 @@ ${prompt}`
       finalOutput = result.output;
       t2Results = result.t2Results;
     }
+    finalOutput = await mendPages(finalOutput);
 
     // A budget stop inside a T3 worker (or a T2/T1 call the wave machinery
     // wraps) is caught internally so one dead-end subtask can't crash the

@@ -53,7 +53,7 @@ describe('snapshotFile', () => {
   const deps = (over: Partial<SnapshotDeps> = {}): SnapshotDeps => ({
     image: vi.fn(async () => drawable(800, 600, () => 500).d),
     pdfPage: vi.fn(async () => ({ page: drawable(1236, 1600, () => 2000).d, pages: 8 })),
-    webPage: vi.fn(async () => ({ picture: `data:image/png;base64,${btoa('png')}`, width: 1280, height: 1600, screen: 1, screens: 3, title: 'T', problems: ['ReferenceError: x'], blocked: [] })),
+    webPage: vi.fn(async () => ({ picture: `data:image/png;base64,${btoa('png')}`, width: 1280, height: 1600, screen: 1, screens: 3, title: 'T', problems: ['ReferenceError: x'], blocked: [], errors: ['ReferenceError: x'], needsServer: false })),
     ...over,
   });
 
@@ -81,6 +81,10 @@ describe('snapshotFile', () => {
     expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 3 });
     expect(snap.notes).toContain('site/no.png');
     expect(snap.notes).toContain('ReferenceError: x');
+    expect(snap.faults).toEqual(['It uses site/no.png, which is not there.', 'ReferenceError: x']);
+    // Its buttons are pressed only where that is asked for.
+    await snapshotFile(sandbox({ 'a.html': text('<p>') }), { path: 'a.html', press: true }, d);
+    expect(vi.mocked(d.webPage).mock.calls[1]![1]).toEqual({ hosts: [], press: true, signal: expect.any(AbortSignal) as AbortSignal });
   });
 
   it('opens each page with the hosts that the user allowed for what is in it, and is the same still', async () => {

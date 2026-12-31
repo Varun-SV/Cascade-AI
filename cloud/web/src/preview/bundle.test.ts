@@ -353,6 +353,62 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(missing).toEqual([]);
   });
 
+  it('knows a page that has to be built or filled in first', async () => {
+    const unbuilt = async (files: Record<string, string>) => (await bundlePage('index.html', site(files))).unbuilt;
+    expect(await unbuilt({ 'index.html': '<script type="module" src="/src/main.tsx"></script>', 'src/main.tsx': 'x' })).toBe(true);
+    expect(await unbuilt({ 'index.html': '<script type="module">import React from "react"</script>' })).toBe(true);
+    // Markup in a script is no JavaScript: with a package's name it is a build's, without one it is a mistake.
+    expect(await unbuilt({ 'index.html': '<script type="module" src="a.js"></script>', 'a.js': 'import React from "react"; export default () => <p>x</p>' })).toBe(true);
+    expect(await unbuilt({ 'index.html': '<script type="module" src="a.js"></script>', 'a.js': 'import x from "./x.js"; export default () => <p>x</p>', 'x.js': '' })).toBe(false);
+    expect(await unbuilt({ 'index.html': '<script type="module" src="main.js"></script>', 'main.js': 'import "./style.css"', 'style.css': 'a{}' })).toBe(true);
+    // Native CSS modules have been bundled already. They need no build.
+    for (const code of ["import sheet from './style.css' with { type: 'css' }", "await import('./style.css', { with: { type: 'css' } })"]) {
+      expect(await unbuilt({ 'index.html': `<script type="module">${code}</script>`, 'style.css': 'a{}' }), code).toBe(false);
+    }
+    expect(await unbuilt({ 'index.html': '<p>{{ user.name }}</p>' })).toBe(true);
+    expect(await unbuilt({ 'index.html': '<h1><?php echo 1 ?></h1>' })).toBe(true);
+    expect(await unbuilt({ 'index.html': '<p title="{{ x }}"><% if (y) %></p>' })).toBe(true);
+    expect(await unbuilt({ 'index.html': '<script>const t = "<% x %> {{ y }}"</script >' })).toBe(false);
+    expect(await unbuilt({ 'index.html': '<script type="module">import "https://cdn.test/a.js"; import "./a.js"; const t = `{{x}}`</script>', 'a.js': '' })).toBe(false);
+  });
+
+  it('reports unavailable browser features and worker ordering as preview limits, separate from script errors', async () => {
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<script>new Worker("a.js", { type: "module" })</script>',
+      'a.js': 'import { n } from "./b.js"; export function read() { return n; }',
+      'b.js': 'import { read } from "./a.js"; export let n = 1; n++;',
+    }));
+    const doc = parsed(html);
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const post = vi.spyOn(frame.contentWindow!.parent.parent, 'postMessage').mockImplementation(() => {});
+    try {
+      // Run the preview's own script in a separate window. jsdom has no workers or SVG images.
+      const w = frame.contentWindow as Window & typeof globalThis;
+      Object.assign(w, { SVGImageElement: class {}, SVGUseElement: class {}, Worker: class extends w.EventTarget { terminate() {} } });
+      const created: string[] = [], revoked: string[] = [];
+      w.URL.createObjectURL = () => {
+        const url = 'blob:test-' + created.length;
+        created.push(url);
+        return url;
+      };
+      w.URL.revokeObjectURL = (url) => { revoked.push(url); };
+      w.document.head.append(w.document.importNode(doc.querySelector('script[type=importmap]')!, true));
+      w.eval(doc.querySelector('script')!.textContent!);
+      expect([w.indexedDB, w.caches, w.confirm('OK?'), w.prompt('Name?'), w.alert('Hi')]).toEqual([undefined, undefined, false, null, undefined]);
+      const worker = new w.Worker('a.js', { type: 'module' });
+      expect(created.length).toBeGreaterThan(0);
+      worker.terminate();
+      expect(revoked.sort()).toEqual(created.sort());
+      w.dispatchEvent(new w.ErrorEvent('error', { message: 'Script failed' }));
+      const notices = post.mock.calls.map(([msg]) => msg).filter((m) => m.t === 'problem');
+      expect(notices.map((m) => m.text)).toEqual(['IndexedDB', 'cache storage', 'confirm(', 'prompt(', 'alert(', 'may start earlier', 'Script failed'].map((text) => expect.stringContaining(text)));
+      expect(notices.map((m) => m.kind)).toEqual(['server', 'server', 'server', 'server', 'server', 'server', 'error']);
+    } finally {
+      post.mockRestore();
+      frame.remove();
+    }
+  });
+
   it('combines import maps in order and keeps the first mapping for each normalized name', async () => {
     const { html, files, missing } = await bundlePage('site/index.html', site({
       'site/index.html': `<script type="importmap">{"imports":{"theme":"./first.js","./js/alias.js":"./a.js"}}</script>

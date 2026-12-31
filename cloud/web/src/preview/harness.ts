@@ -49,7 +49,9 @@ function run(input: HarnessInput): void {
     try { return v instanceof Error ? `${v.name}: ${v.message}` : typeof v === 'string' ? v : JSON.stringify(v) ?? String(v); } catch { return String(v); }
   };
   let told = 0;
-  const problem = (kind: string, what: string): void => { if (told++ < 50) say({ t: 'problem', kind, text: what.slice(0, 500) }); };
+  /** What is being pressed, while the page is tried. */
+  let pressing = '';
+  const problem = (kind: string, what: string): void => { if (told++ < 50) say({ t: 'problem', kind, text: `${pressing && `After a click on “${pressing}”: `}${what}`.slice(0, 500) }); };
   addEventListener('error', (e) => {
     const el = e.target as Element | null;
     if (el && el !== (window as unknown) && el.tagName) {
@@ -74,14 +76,14 @@ function run(input: HarnessInput): void {
   try { delete (Navigator.prototype as unknown as { serviceWorker?: unknown }).serviceWorker; } catch { /* it stays as it is */ }
   for (const [name, what] of [['indexedDB', 'database (IndexedDB)'], ['caches', 'cache storage']] as const) {
     let told = false;
-    const get = (): undefined => { if (!told) { told = true; problem('error', `The preview has no ${what} for the page. In a browser this works.`); } };
+    const get = (): undefined => { if (!told) { told = true; problem('server', `The preview has no ${what} for the page. In a browser this works.`); } };
     try { Object.defineProperty(window, name, { get, configurable: true }); } catch { /* it stays as it is */ }
   }
   // No window comes up from within the preview. Nobody has said yes then, so the answer is no, and that is told once for each.
   for (const [name, answer] of [['confirm', false], ['prompt', null], ['alert', undefined]] as const) {
     let told = false;
     const ask = (what: unknown): unknown => {
-      if (!told) { told = true; problem('error', `The preview cannot show ${name}(${text(what ?? '').slice(0, 100)})${answer === undefined ? '' : ', so it was answered with no'}. In a browser this works.`); }
+      if (!told) { told = true; problem('server', `The preview cannot show ${name}(${text(what ?? '').slice(0, 100)})${answer === undefined ? '' : ', so it was answered with no'}. In a browser this works.`); }
       return answer;
     };
     try { Object.defineProperty(window, name, { value: ask, configurable: true, writable: true }); } catch { /* it stays as it is, and shows nothing either */ }
@@ -266,7 +268,7 @@ function run(input: HarnessInput): void {
     await undefined;
     (init?.signal ?? made?.signal)?.throwIfAborted();
     const file = path === null ? undefined : fileOf(path);
-    if (!file) problem('missing', `fetch(${text(what)}): there is no such file, and no server in a preview`);
+    if (!file) problem('server', `fetch(${text(what)}): there is no such file, and no server in a preview`);
     const only = /^head$/i.test(init?.method ?? made?.method ?? '');
     return from(new Response(only ? null : file?.bytes ?? '', file ? { status: 200, statusText: 'OK', headers: { 'content-type': file.type, 'content-length': String(file.bytes.length) } } : { status: 404, statusText: 'Not Found' }), addressOf(path ?? '', asked));
   };
@@ -293,7 +295,7 @@ function run(input: HarnessInput): void {
       const answer = (): void => {
         if (own.get(this) !== mine) return; // given up, or used for another
         const file = fileOf(mine.path);
-        if (!file) problem('missing', `XMLHttpRequest(${mine.path}): there is no such file, and no server in a preview`);
+        if (!file) problem('server', `XMLHttpRequest(${mine.path}): there is no such file, and no server in a preview`);
         const bytes = (!mine.only && file?.bytes) || new Uint8Array();
         const words = new TextDecoder().decode(bytes);
         const kind = this.responseType;
@@ -572,12 +574,20 @@ function run(input: HarnessInput): void {
       graph.files = files;
       return files;
     };
+    // Preparing a worker and its nested entry points can visit the same cycle
+    // several times. Report each limitation once without hiding script errors.
+    const warned = new Set<string>();
+    const workerLimit = (message: string): void => {
+      if (warned.has(message)) return;
+      warned.add(message);
+      problem('server', message);
+    };
     let unable = false;
     /** One of a circle, with what it imports as that has to be from here (circle.ts Load). */
     const inRound = (name: string, within: readonly string[]): string | undefined => {
       const it = input.circles[name];
       const own = (one: string): string => one.replace(/^cascade-site\//, '');
-      if (it?.early.length) problem('error', `Modules of a worker import each other in a circle (${own(name)}). In the preview ${it.early.map(own).join(', ')} may start earlier than in a browser, and miss what others do first.`);
+      if (it?.early.length) workerLimit(`Modules of a worker import each other in a circle (${own(name)}). In the preview ${it.early.map(own).join(', ')} may start earlier than in a browser, and miss what others do first.`);
       return it && it.before + it.loads.map((one) => (within.includes(one.name) ? one.still : one.load)).join('') + it.code;
     };
     /** The code with an address for each module it names. `within` are those it is in the middle of. */
@@ -596,11 +606,12 @@ function run(input: HarnessInput): void {
           if (!circle) {
             // It could not be read, or there is too much of it.
             unable = true;
-            problem('error', `The preview cannot run a worker whose modules import each other in a circle (${name.replace(/^cascade-site\//, '')}). In a browser this works.`);
+            workerLimit(`The preview cannot run a worker whose modules import each other in a circle (${name.replace(/^cascade-site\//, '')}). In a browser this works.`);
             return quoted;
           }
           url = script(graph.owned, circle.standIn);
-          if (circle.changing.length) problem('error', `${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
+          // That is the preview's shortcoming and no fault of the page.
+          if (circle.changing.length) workerLimit(`${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
         } else {
           const text = inRound(name, [...within, name]) ?? new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
           url = from[1] === 'text/javascript' ? script(graph.owned, linked(text, map, graph, [...within, name])) : resource(name, text, from[1]!);
@@ -1697,6 +1708,26 @@ function run(input: HarnessInput): void {
     return { picture: c.toDataURL('image/png'), width, height, full, without: without.slice(0, 20) };
   };
 
+  /** Presses each button once, so that what fails only then shows. Nothing it does can leave the frame. */
+  const press = async (): Promise<number> => {
+    const seen = new Set<Element>();
+    const end = performance.now() + 4000;
+    // Asked for anew each time: one can bring up others.
+    for (let next: Element | undefined; seen.size < 40 && performance.now() < end; seen.add(next)) {
+      next = [...document.querySelectorAll('button, [role=button], [onclick], input[type=button], input[type=submit], summary')]
+        .find((el) => !seen.has(el) && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0);
+      if (!next) break;
+      pressing = (next.getAttribute('aria-label') || next.textContent || (next as HTMLInputElement).value || next.id || next.tagName).replace(/\s+/g, ' ').trim().slice(0, 40);
+      // SVG controls can handle a click but have no HTMLElement.click() method.
+      if (next instanceof HTMLElement) HTMLElement.prototype.click.call(next);
+      else next.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window }));
+      await wait(40);
+    }
+    await wait(300);
+    pressing = '';
+    return seen.size;
+  };
+
   addEventListener('message', (e) => {
     if (e.source !== app) return;
     const ask = e.data as { cascadePreview?: number; t?: string; id?: number; screen?: number; part?: string };
@@ -1704,6 +1735,7 @@ function run(input: HarnessInput): void {
     if (ask.t === 'go') follow(encodeURIComponent(String(ask.part)), 'instant');
     if (ask.t === 'pick') { picking = true; }
     if (ask.t === 'unpick') { picking = false; unmark(); }
+    if (ask.t === 'try') void press().then((count) => say({ t: 'tried', id: ask.id, count }));
     if (ask.t === 'draw') {
       const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
       const screens = Math.max(1, Math.ceil((full - 8) / innerHeight));

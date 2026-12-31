@@ -10,14 +10,14 @@ import { resolveSandboxFile } from './paths.js';
 import { bundlePage } from '../preview/bundle.js';
 import { checkPage, type PageLook } from '../preview/frame.js';
 import { allowedHosts, withKept } from '../preview/hosts.js';
-import { pageNotes } from '../preview/notes.js';
+import { pageFaults, pageNotes } from '../preview/notes.js';
 
 /** The most bytes a picture sent back may be: as base64 it stays under the protocol's 256K-character result. */
 export const MAX_SNAPSHOT_BYTES = 170 * 1024;
 /** The longest edge a picture is sent at: enough to read a page's text and see its details. */
 export const SNAPSHOT_EDGE = 1600;
 
-export interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number; notes?: string }
+export interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number; notes?: string; faults?: string[] }
 
 /** Something drawable at a size: a decoded image or a rendered page. */
 export interface Drawable {
@@ -33,7 +33,7 @@ export interface SnapshotDeps {
   /** Renders one page (1 = first) of a PDF, its longest edge about SNAPSHOT_EDGE; with the page count. */
   pdfPage(bytes: Uint8Array, page: number): Promise<{ page: Drawable; pages: number }>;
   /** Opens a web page out of sight and takes a picture of one screen of it (preview/frame.ts). */
-  webPage(html: string, opts: { width?: number; screen?: number; hosts?: readonly string[]; signal?: AbortSignal }): Promise<PageLook>;
+  webPage(html: string, opts: { width?: number; screen?: number; hosts?: readonly string[]; press?: boolean; signal?: AbortSignal }): Promise<PageLook>;
 }
 
 const IMAGE_TYPES: Array<[RegExp, string]> = [
@@ -112,13 +112,13 @@ async function look(
   const number = (name: string) => (typeof input[name] === 'number' && Number.isInteger(input[name]) && (input[name] as number) > 0 ? input[name] as number : undefined);
   if (/\.html?$/i.test(hit.path)) {
     // As the user has it before them, with what the site keeps.
-    const { html, missing, own } = withKept(sandbox, await still(bundlePage(hit.path, { files, check, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) })));
+    const { html, missing, unbuilt, own } = withKept(sandbox, await still(bundlePage(hit.path, { files, check, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) })));
     const width = number('width');
     const screen = number('page');
-    const seen = await deps.webPage(html, { signal, hosts: allowedHosts(sandbox, own), ...(width ? { width } : {}), ...(screen ? { screen } : {}) });
+    const seen = await deps.webPage(html, { signal, hosts: allowedHosts(sandbox, own), ...(width ? { width } : {}), ...(screen ? { screen } : {}), ...(input['press'] === true ? { press: true } : {}) });
     const drawn = await deps.image(Uint8Array.from(atob(seen.picture.split(',')[1]!), (c) => c.charCodeAt(0)));
     const fit = await encodeToFit(drawn);
-    return { mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: seen.screens, notes: pageNotes(seen, missing) };
+    return { mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: seen.screens, notes: pageNotes(seen, missing, unbuilt), faults: pageFaults(seen, missing, unbuilt) };
   }
   const bytes = await sandbox.read(hit.path);
 

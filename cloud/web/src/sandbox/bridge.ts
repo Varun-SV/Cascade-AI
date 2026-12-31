@@ -8,6 +8,9 @@
 
 import type { BrowserSandbox, SandboxRuntime } from './sandbox.js';
 import { snapshotFile, type SnapshotDeps } from './snapshot.js';
+import { normalizeSandboxPath } from './paths.js';
+import { sitePages } from '../preview/bundle.js';
+import { pageReferences } from '../../../../src/workspace/site-paths.js';
 
 export interface SandboxSocket {
   on(event: string, fn: (msg: unknown) => void): unknown;
@@ -19,6 +22,45 @@ interface OpenMsg { key: string; runtime: SandboxRuntime; chat?: unknown; runId?
 interface FrameMsg { key: string; frame: string }
 
 const KEY = /^[A-Za-z0-9_:-]{1,80}$/;
+
+/** Pick affected pages before either the reply or the number of repairs is capped. */
+async function changedPages(sandbox: BrowserSandbox, touched: unknown, closed: () => boolean): Promise<string[]> {
+  const { life } = sandbox;
+  const files = await sandbox.files();
+  const pages = sitePages(files);
+  const names = Array.isArray(touched) ? touched.filter((p): p is string => typeof p === 'string' && /\.(html?|css|m?js|json|svg)$/i.test(p)) : [];
+  // A shell or Python script need not have told us which files it wrote.
+  if (!names.length) return pages;
+  const changed = new Set(names.flatMap((p) => normalizeSandboxPath(p) ?? []));
+  const selected = new Set([...changed].filter((p) => pages.includes(p)));
+  const assets = [...changed].filter((p) => !/\.html?$/i.test(p));
+  if (!assets.length) return [...selected];
+
+  // A sandbox may be a VM with a slow serial port. Bound the search and read one page at a time.
+  const sizes = new Map(files.map((f) => [f.path, f.size]));
+  const indirect = new Set(assets);
+  let remaining = 2 * 1024 * 1024;
+  for (const page of pages.slice(0, 60)) {
+    if (closed() || sandbox.life !== life) return [];
+    const size = sizes.get(page)!;
+    if (size > remaining) continue;
+    remaining -= size;
+    const bytes = await sandbox.read(page).catch(() => null);
+    if (!bytes) continue;
+    const refs = pageReferences(page, new TextDecoder().decode(bytes), sizes);
+    for (const asset of assets) if (refs.has(asset)) { selected.add(page); indirect.delete(asset); }
+  }
+  // For a dependency named only in a script or stylesheet, try its nearest index page.
+  for (const asset of indirect) {
+    const dir = asset.split('/');
+    while (dir.length) {
+      dir.pop();
+      const index = ['index.html', 'index.htm'].map((p) => [...dir, p].join('/')).find((p) => pages.includes(p));
+      if (index) { selected.add(index); break; }
+    }
+  }
+  return selected.size ? [...selected] : pages;
+}
 
 export function attachSandboxBridge(
   socket: SandboxSocket,
@@ -72,6 +114,13 @@ export function attachSandboxBridge(
     if (frame.tool === '_snapshot') {
       void snapshotFile(sandbox, frame.input ?? {}, ...(hooks.snapshot ? [hooks.snapshot] : [])).then(
         (snap) => { if (open.has(msg.key)) send(msg.key, { t: 'result', id, ok: true, output: JSON.stringify(snap) }); },
+        (err: unknown) => { if (open.has(msg.key)) send(msg.key, { t: 'result', id, ok: false, error: err instanceof Error ? err.message : String(err) }); },
+      );
+      return;
+    }
+    if (frame.tool === '_pages') {
+      void changedPages(sandbox, frame.input?.touched, () => open.get(msg.key) !== sandbox).then(
+        (pages) => { if (open.get(msg.key) === sandbox) send(msg.key, { t: 'result', id, ok: true, output: JSON.stringify(pages.slice(0, 50)) }); },
         (err: unknown) => { if (open.has(msg.key)) send(msg.key, { t: 'result', id, ok: false, error: err instanceof Error ? err.message : String(err) }); },
       );
       return;

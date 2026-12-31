@@ -7,6 +7,7 @@ import { parse } from 'es-module-lexer/js';
 import type { SandboxFile } from '../sandbox/sandbox.js';
 import { isGiven } from '../../../../src/core/given-files.js';
 import { inCircle, Modules, standIn, telling } from './circle.js';
+import { resolveRef, siteResolver } from '../../../../src/workspace/site-paths.js';
 import { digest } from './digest.js';
 import { harness, type HarnessInput } from './harness.js';
 import { parsePage } from './parse.js';
@@ -34,6 +35,8 @@ export interface SitePage {
   html: string;
   /** What the page names and the sandbox does not have. */
   missing: string[];
+  /** It has to be built first (TypeScript, JSX, packages), or a server fills it in: opened like this it says nothing of itself. */
+  unbuilt: boolean;
   /**
    * All files that are in it: what it could send to a host that it may load from. A file of the user's is
    * named here as they gave it, also where the page has a copy of it by another name.
@@ -136,19 +139,7 @@ export function sitePages(files: readonly SandboxFile[]): string[] {
 export const pageFor = (pages: readonly string[], path: string): string | undefined =>
   (path ? [path, `${path}/index.html`, `${path}/index.htm`, `${path}.html`, `${path}.htm`] : ['index.html', 'index.htm']).find((p) => pages.includes(p));
 
-/** The file that `ref` names from `base`'s folder. Null: an address elsewhere, or nothing to load. */
-export function resolveRef(ref: string, base: string): string | null {
-  const bare = ref.trim().split(/[?#]/)[0]!;
-  if (!bare || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(bare)) return null;
-  let name = bare;
-  try { name = decodeURIComponent(bare); } catch { /* a lone % is part of the name */ }
-  // A site's root is the folder its page is in.
-  const out = name.startsWith('/') ? [] : base.split('/').slice(0, -1);
-  for (const part of name.split('/')) {
-    if (part === '..') { if (!out.length) return null; out.pop(); } else if (part && part !== '.') out.push(part);
-  }
-  return out.join('/') || null;
-}
+export { resolveRef };
 
 /** Quoted CSS strings can contain escaped quotes and line continuations. An
  * unquoted URL can also contain an escaped bracket or space, including the
@@ -251,12 +242,12 @@ function afterNotes(code: string): string {
 /** What importsOf says for a name that the script makes itself: import(name). */
 const MADE = '(';
 
-/** Where a script names another module by plain text, and what it says there: `from` to `to`, quotes included. Or its own address (OWN), or a name that is only there when it runs (MADE). */
-function importsOf(code: string): Array<{ from: number; to: number; ref: string; resolve?: boolean }> {
+/** Where a script names another module by plain text, and what it says there: `from` to `to`, quotes included. Or its own address (OWN), or a name that is only there when it runs (MADE). Null: it is no JavaScript. */
+function importsOf(code: string): Array<{ from: number; to: number; ref: string; attributes?: boolean; resolve?: boolean }> | null {
   if (!/\b(import|from)\b/.test(code)) return [];
-  const out: Array<{ from: number; to: number; ref: string; resolve?: boolean }> = [];
+  const out: Array<{ from: number; to: number; ref: string; attributes?: boolean; resolve?: boolean }> = [];
   try {
-    for (const { s, e, d, n } of parse(code)[0]) {
+    for (const { s, e, d, a, n } of parse(code)[0]) {
       if (d === -2) {
         const own = /^\s*\.\s*(url|resolve)(?![\w$])/.exec(code.slice(e, e + 100));
         if (own) out.push({ from: s, to: e + own[0].length, ref: OWN, resolve: own[1] === 'resolve' });
@@ -266,14 +257,14 @@ function importsOf(code: string): Array<{ from: number; to: number; ref: string;
       const to = d === -1 ? e + 1 : e;
       // The lexer decodes JavaScript escapes. Keep the source offsets so the
       // replacement covers the original quoted literal, including its escapes.
-      if (n !== undefined) { out.push({ from, to, ref: n }); continue; }
+      if (n !== undefined) { out.push({ from, to, ref: n, attributes: a >= 0 }); continue; }
       // Notes for a bundler may stand before it: import(/* name */ './a.js').
       const text = afterNotes(code.slice(from, to));
       const said = /^(["'`])([^"'`\\\n$]+)\1/.exec(text);
-      if (said && !afterNotes(text.slice(said[0].length))) out.push({ from, to, ref: said[2]! });
+      if (said && !afterNotes(text.slice(said[0].length))) out.push({ from, to, ref: said[2]!, attributes: a >= 0 });
       else if (d >= 0 && text) out.push({ from, to, ref: MADE });
     }
-  } catch { /* It is broken, and will say so where it runs. */ }
+  } catch { return null; /* It is broken, and will say so where it runs. */ }
   return out;
 }
 
@@ -294,18 +285,7 @@ const inScript = (text: string): string => {
 
 export async function bundlePage(entry: string, source: SiteSource, most = MAX_MADE_BYTES): Promise<SitePage> {
   const sizes = new Map(source.files.map((f) => [f.path, f.size]));
-  // The site's own root for /absolute paths: where the page is, or a folder above that has the file.
-  const find = (ref: string, base: string): string | null => {
-    const path = resolveRef(ref, base);
-    if (path === null || sizes.has(path)) return path;
-    if (!ref.trim().startsWith('/')) return path;
-    const folders = entry.split('/').slice(0, -1);
-    for (let n = folders.length; n > 0; n--) {
-      const there = [...folders.slice(0, n), path].join('/');
-      if (sizes.has(there)) return there;
-    }
-    return path;
-  };
+  const find = siteResolver(entry, sizes);
   const missing = new Set<string>();
   const cache = new Map<string, Promise<Uint8Array>>();
   let weight = 0;
@@ -389,6 +369,11 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   };
 
   const doc = await parsePage(await textOf(entry));
+  let unbuilt = false;
+  // Marks that a server or a framework fills in. Within a script they can be anything.
+  const markup = doc.documentElement.cloneNode(true) as Element;
+  for (const el of markup.querySelectorAll('script')) el.remove();
+  if (/\{\{|\{%|<%|<!--\?php/.test(`${markup.textContent}\n${markup.outerHTML}`)) unbuilt = true;
   type Names = Record<string, string>;
   /** As the standard compares them: a path by where it leads, any other name as it is. */
   const full = (ref: string, base: string): string => {
@@ -496,7 +481,10 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         if (path !== null) { if (sizes.has(path)) asked.add(path); else missing.add(path); }
       }
     }
-    const imported = importsOf(code);
+    const named = importsOf(code);
+    // It cannot be read as JavaScript, and names a package: what a build makes something of.
+    if (!named && /\bfrom\s*["'](?![./]|[a-z]+:)/i.test(code)) unbuilt = true;
+    const imported = named ?? [];
     const looksUp = imported.some(({ resolve }) => resolve);
     const makes = looksUp || imported.some(({ ref }) => ref === MADE);
     let most = MAX_NAMES;
@@ -527,7 +515,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     }
     // One may stand within another: import(new URL('./a.js', import.meta.url)). So what goes around that is put in at two places, and nothing is copied.
     const edits: Array<{ from: number; to: number; put: string; own?: boolean }> = [];
-    for (const { from, to, ref, resolve } of imported) {
+    for (const { from, to, ref, attributes, resolve } of imported) {
       if (resolve) {
         // The browser would resolve from the generated data URL. Bind the
         // resolver to the original module, even if a script saves it for later.
@@ -536,10 +524,10 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         continue;
       }
       if (ref === OWN) {
-        // It would be the address of the data that the module is given as. Files are named from it: new URL('./a.png', import.meta.url).
+        // It would be the address of the data that the module is given as. Files are named relative to it: new URL('./a.png', import.meta.url).
         edits.push({ from, to, put: JSON.stringify(address), own: true });
-        const named = /\bnew\s+URL\(\s*(["'`])([^"'`\\\n$]+)\1\s*,\s*$/.exec(code.slice(Math.max(0, from - 500), from))?.[2];
-        const path = named === undefined ? null : find(named, base);
+        const beside = /\bnew\s+URL\(\s*(["'`])([^"'`\\\n$]+)\1\s*,\s*$/.exec(code.slice(Math.max(0, from - 500), from))?.[2];
+        const path = beside === undefined ? null : find(beside, base);
         if (path !== null) { if (sizes.has(path)) asked.add(path); else missing.add(path); }
         continue;
       }
@@ -550,7 +538,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       }
       const mapped = fromMap(ref, base, address);
       const byUrl = /^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(ref);
-      if (mapped === null && !byUrl) continue;
+      // A bare package name needs a build unless the page maps it itself.
+      if (mapped === null && !byUrl) { unbuilt = true; continue; }
       // What the map says is meant from the page, not from the module.
       const path = mapped === null ? find(ref, base) : find(mapped.to, entry);
       if (path === null) {
@@ -561,6 +550,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         continue;
       }
       if (!sizes.has(path)) { missing.add(path); continue; }
+      // Plain imports of styles require a build. CSS modules with import attributes work in the browser.
+      if (extension(path) === 'css' && !attributes) unbuilt = true;
       edits.push({ from, to, put: JSON.stringify(await addModule(path, mapped?.to ?? ref)) });
     }
     let out = '';
@@ -578,6 +569,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     return out + code.slice(at);
   };
   const addModule = async (path: string, ref: string): Promise<string> => {
+    // TypeScript, JSX and pictures need a build.
+    if (!/\.(m?js|json|css)$/i.test(path)) unbuilt = true;
     const tail = /[?#].*$/s.exec(ref.trim())?.[0] ?? '';
     const suffix = tail ? new URL(tail, SITE).href.slice(SITE.length) : '';
     const name = moduleName(path) + suffix;
@@ -934,5 +927,5 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // On the text and not on its elements: a template holds some that no selector finds.
   const whole = doc.documentElement.outerHTML.replace(new RegExp(FRAMES, 'gi'), '<$1x-frame');
   if (whole.length > 2 * most) throw tooLarge();
-  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20), files: [...new Set([...theirs, ...inIt])], theirs: [...theirs], own: [...own], parts: [...doc.querySelectorAll('[id], a[name]')].slice(0, 5000).map((el) => el.id || el.getAttribute('name')!) };
+  return { html: `<!doctype html>\n${whole}`, missing: [...missing].slice(0, 20), unbuilt, files: [...new Set([...theirs, ...inIt])], theirs: [...theirs], own: [...own], parts: [...doc.querySelectorAll('[id], a[name]')].slice(0, 5000).map((el) => el.id || el.getAttribute('name')!) };
 }
