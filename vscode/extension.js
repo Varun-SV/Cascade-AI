@@ -11,6 +11,7 @@ const { keysName, runSettings } = require('./settings');
 const { here, localCascade, usagePage } = require('./local');
 const { options, searchKeys } = require('./options');
 const { places } = require('./place');
+const { sitePreview } = require('./preview');
 const { NetworkError, log, reachable, settingsQuery } = require('./network');
 const setupGuide = 'https://cascadeai.in/docs/other-apps';
 
@@ -64,6 +65,7 @@ function register(context, vscode, connect = fetch, local = localCascade(context
     if (action.type === 'cancel') return controller?.abort();
     if (action.type === 'guide') return env.openExternal(Uri.parse(setupGuide));
     if (action.type === 'usage') return env.openExternal(Uri.parse(usagePage));
+    if (action.type === 'website') return commands.executeCommand('cascadeAi.website');
     if (action.type === 'copyText') {
       await env.clipboard.writeText(action.text);
       return;
@@ -78,6 +80,11 @@ function register(context, vscode, connect = fetch, local = localCascade(context
     }
     await commands.executeCommand('cascadeAi.' + action.type);
   }));
+  const website = sitePreview(context, vscode, { ask: async text => {
+    await focusChat('composer');
+    push({ type: 'draft', text });
+  } });
+  subscriptions.push(website, commands.registerCommand('cascadeAi.website', uri => guarded(() => website.show(uri))));
   subscriptions.push(secrets.onDidChange(event => {
     if ([secretName, sessionName, keysName, searchKeys].includes(event.key)) update();
   }));

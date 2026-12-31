@@ -40,7 +40,7 @@ function actionFor(message) {
     if (message.task === 'ask' && !message.question.trim()) return;
     return { type: 'run', task: message.task, mode: message.mode, question: message.question.trim() };
   }
-  if (['ready', 'new', 'clearHistory', 'project', 'stop', 'where', 'here', 'usage', 'signIn', 'google', 'github', 'signOut', 'cancelLogin', 'check', 'guide', 'demo', 'dashboard', 'keys', 'memory', 'settings', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
+  if (['ready', 'new', 'clearHistory', 'project', 'stop', 'where', 'here', 'usage', 'signIn', 'google', 'github', 'signOut', 'cancelLogin', 'check', 'guide', 'demo', 'dashboard', 'keys', 'memory', 'website', 'settings', 'setKey', 'forgetKey', 'cancel', 'latest', 'copy', 'clear'].includes(message.type)) {
     return { type: message.type };
   }
 }
@@ -62,10 +62,12 @@ function installSidebar(context, vscode, status, handle) {
   const { window, Uri } = vscode;
   let view;
   let generation = 0;
-  let pendingFocus;
+  let pendingFocus, pendingDraft;
   let ready = false;
   function push(message) {
     if (message.type === 'focus') pendingFocus = message;
+    // Words for the message box wait until there is one.
+    if (message.type === 'draft' && !(view?.visible && ready)) pendingDraft = message;
     if (view?.visible && ready) {
       void Promise.resolve(view.webview.postMessage(message)).catch(() => {});
       if (message.type === 'focus') pendingFocus = undefined;
@@ -83,6 +85,14 @@ function installSidebar(context, vscode, status, handle) {
     // A pending post can race the disposal of a hidden view.
     void refresh().catch(() => {});
   }
+  // A retained sidebar can become visible without another ready message.
+  function shown() {
+    update();
+    if (!view?.visible || !ready) return;
+    if (pendingFocus) push(pendingFocus);
+    if (pendingDraft) push(pendingDraft);
+    pendingDraft = undefined;
+  }
 
   const provider = {
     resolveWebviewView(next) {
@@ -92,15 +102,14 @@ function installSidebar(context, vscode, status, handle) {
       const media = Uri.joinPath(context.extensionUri, 'media');
       webview.options = { enableScripts: true, localResourceRoots: [media] };
       const events = [
-        next.onDidChangeVisibility(update),
+        next.onDidChangeVisibility(shown),
         window.onDidChangeActiveTextEditor(update),
         webview.onDidReceiveMessage(message => {
           const action = actionFor(message);
           if (!action) return;
           if (action.type === 'ready') {
             ready = true;
-            update();
-            if (pendingFocus) push(pendingFocus);
+            shown();
           }
           else void handle(action);
         }),

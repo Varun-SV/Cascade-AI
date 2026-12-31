@@ -1,3 +1,5 @@
 *.vsix
 node_modules/
 .vscode-test/
+# Built from src/preview/browser by `npm run build`
+media/preview.js
