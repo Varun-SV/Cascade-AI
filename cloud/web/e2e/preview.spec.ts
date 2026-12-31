@@ -26,6 +26,7 @@ const lazy = './lazy'; import(lazy + '.js?v=' + Date.now()).then((m) => { docume
 import(/* webpackChunkName: "m" */ new URL('./lazy/more.js', new URL(document.baseURI + 'js/x'))).then((m) => { document.body.dataset.url = m.default; }, (e) => { document.body.dataset.url = e.message; });
 for (const mode of ['open', 'closed']) customElements.define('nav-' + mode, class extends HTMLElement { connectedCallback() { this.attachShadow({ mode }).innerHTML = '<a href="about.html"><b>By ' + mode + '</b></a>'; this.style.display = 'block'; } });
 document.body.insertAdjacentHTML('beforeend', '<nav-open></nav-open><nav-closed></nav-closed><a href="cart">Cart</a><p onclick="event.stopPropagation()"><a href="about.html">Stopped</a></p>');
+document.body.append(Object.assign(document.createElement('a'), { textContent: 'Handbook', href: new URL('docs/', document.baseURI) }));
 addEventListener('click', (e) => { const to = e.target.closest?.('a[href="cart"]'); if (to && !e.defaultPrevented) { e.preventDefault(); document.body.dataset.routed = to.getAttribute('href'); } });
 const mapped = 'app/' + 'extra'; import(mapped).then((m) => { document.body.dataset.mapped = m.default; }, (e) => { document.body.dataset.mapped = e.message; });
 const far = new Worker('js/work/far.js?of=2', { type: 'module' }); far.onmessage = (e) => { document.body.dataset.far = e.data; }; far.onerror = (e) => { document.body.dataset.far = e.message || 'failed'; };
@@ -80,6 +81,7 @@ ask('img/dot.svg', 'blob', (x) => { said.askedBlob = x.response.type; });
 const now = new XMLHttpRequest(); now.open('GET', new URL('../data/shop.json', import.meta.url), false); now.send(); said.late = JSON.parse(now.responseText).name;`,
   'img/dot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"></svg>',
   'data/shop.json': '{"name":"From a URL"}',
+  'docs/index.html': '<h1>Handbook of the bakery</h1><a href="/">Home</a>',
   'about.html': '<h1>About the bakery</h1><a href="/">Home</a><a href="about.html#top">Up</a><p style="height:3000px"></p><h2 id="team">Team</h2><p id="kept"></p><script>kept.textContent = [localStorage.x, sessionStorage.getItem("s"), document.cookie].join(" | "); localStorage.removeItem("x")</script>',
 };
 
@@ -188,6 +190,10 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     await site.getByRole('link', { name: 'Home' }).click();
     await expect(site.getByRole('heading', { name: 'Bakery', exact: true })).toBeVisible();
     // So do those within a component, also one that lets nobody look inside.
+    // A folder, by its whole address.
+    await site.getByRole('link', { name: 'Handbook' }).click();
+    await expect(site.getByRole('heading', { name: 'Handbook of the bakery' })).toHaveCount(1);
+    await site.getByRole('link', { name: 'Home' }).click();
     for (const part of ['nav-open', 'nav-closed', 'text=Stopped']) {
       await site.locator(part).click({ position: { x: 8, y: 8 } });
       await expect(site.getByRole('heading', { name: 'About the bakery' })).toHaveCount(1);

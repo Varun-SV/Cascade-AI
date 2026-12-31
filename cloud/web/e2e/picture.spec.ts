@@ -299,7 +299,12 @@ test('a page goes on where the preview cannot give it all that a browser does', 
   await page.addScriptTag({ content: code });
   const look = (script: string) => page.evaluate(async (script) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[] }> } }).preview;
-    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'half.js': 'export const half = 21;', 'both.js': `import { half } from './half.js'; if (typeof document === 'undefined') fetch(new URL('./half.js', import.meta.url)).then(async (r) => postMessage([half * 2, import.meta.url.split('/').pop(), r.status, (await r.text()).slice(0, 12)].join(' '))); else new Worker(import.meta.url, { type: 'module' }).onmessage = (e) => console.error('from the worker: ' + e.data);`, 'lang/en.json': '{"hello":"Hello"}', 'lang/en.css': 'body{padding:3px}' };
+    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'half.js': 'export const half = 21;',
+      'deep/first.js': `const ask = (w, what) => new Promise((ok, no) => { w.onmessage = (e) => ok(e.data); w.onerror = (e) => no(new Error(e.message)); w.postMessage(what); });
+onmessage = async (e) => postMessage([e.data, self.name, await ask(new Worker(new URL('./second.js?x=1', import.meta.url), { type: 'module' }), 2), await ask(new Worker('third.js'), 0)].join(' '));`,
+      'deep/second.js': `import { half } from '../half.js'; onmessage = (e) => postMessage(self.location.href.split('/').pop() + ' ' + half * e.data);`,
+      'deep/third.js': `importScripts('fourth.js'); onmessage = () => new Worker(new URL('fifth.js', self.location), { type: 'module' }).onmessage = (e) => postMessage(word + ' ' + e.data);`, 'deep/fourth.js': `self.word = 'third';`,
+      'deep/fifth.js': `import { half } from '../half.js'; postMessage(half);`, 'both.js': `import { half } from './half.js'; if (typeof document === 'undefined') fetch(new URL('./half.js', import.meta.url)).then(async (r) => postMessage([half * 2, import.meta.url.split('/').pop(), r.status, (await r.text()).slice(0, 12)].join(' '))); else new Worker(import.meta.url, { type: 'module' }).onmessage = (e) => console.error('from the worker: ' + e.data);`, 'lang/en.json': '{"hello":"Hello"}', 'lang/en.css': 'body{padding:3px}' };
     const { title, problems } = await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, {});
     return { title, problems };
   }, script);
@@ -325,6 +330,9 @@ console.error([await read(document.querySelector('link').href), await read(docum
 const link = document.querySelector('link'); const own = link.href; const said = [];
 const show = (href) => new Promise((ok) => { link.onload = link.onerror = () => { said.push(link.href.split('/').pop() + ' ' + getComputedStyle(document.querySelector('p')).color); ok(); }; link.href = href; });
 await show(own); await show('lang/en.css'); await show(own); console.error(said.join(', '))`)).problems).toEqual([expect.stringContaining('of%20page.css rgb(255, 0, 0), en.css rgb(0, 0, 0), of%20page.css rgb(255, 0, 0)')]);
+  // A worker that starts others: a module that the page has as well, and a plain script, by its own address and beside itself.
+  expect((await look(`import { half } from './half.js';
+const w = new Worker('deep/first.js', { type: 'module', name: 'one' }); w.onmessage = (e) => console.error(half + ' ' + e.data); w.onerror = (e) => console.error('failed ' + e.message); w.postMessage('hi');`)).problems).toEqual([expect.stringContaining('21 hi one second.js?x=1 42 third 21')]);
   // A module that is its own worker.
   expect((await look(`import './both.js';`)).problems).toEqual([expect.stringContaining('from the worker: 42 both.js 200 export const')]);
   // Two files that are the same keep their own names.
@@ -391,6 +399,46 @@ test('a style of its own before one from an allowed host leaves that in force', 
     return (await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, { hosts: ['far.test'] })).problems;
   });
   expect(problems).toEqual([expect.stringContaining('absolute 4px 7')]);
+});
+
+test('for the picture only those styles are read whose conditions are met', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  const asked = new Map<string, number>();
+  await page.route('https://pics.test/**', async (r) => { count(asked, r.request().url()); await r.fulfill({ contentType: 'text/css', headers: { 'access-control-allow-origin': '*' }, body: '@font-face{font-family:Other;src:url(data:font/woff2;base64,AAAA)}' }); });
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const imports = ['supports(display: grid)', 'supports((display: grid) and (not (display: nothing))) screen', 'layer(a.b) supports(display: grid)', 'layer supports(selector(a:hover))'];
+  const not = ['supports(display: nothing)', 'supports((display: nothing) or (not (display: grid)))', 'layer(a) supports(display: nothing) screen', 'supports(display: grid) print', 'print'];
+  const css = [...imports.map((when, n) => `@import url(https://pics.test/yes${n}.css) ${when};`), ...not.map((when, n) => `@import url(https://pics.test/no${n}.css) ${when};`), '@import "in.css" supports(display: nothing);', '@import "in2.css" supports((display: grid));'].join('');
+  await answered(asked, [...imports.map((_, n) => `/yes${n}.css`), '/within2.css'], () => page.evaluate(async (css) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<object> } }).preview;
+    const files: Record<string, string> = {
+      'index.html': '<!doctype html><link rel="stylesheet" href="main.css"><p>Text</p>', 'main.css': `${css}@font-face{font-family:Mine;src:url(data:font/woff2;base64,AAAA)}`,
+      'in.css': '@import url(https://pics.test/within.css);', 'in2.css': '@import url(https://pics.test/within2.css);',
+    };
+    await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, { hosts: ['pics.test'] });
+  }, css));
+  // A browser loads those for print too, and even some that it does not use. The picture asks for none of them.
+  for (const path of asked.keys()) if (!/yes|within2/.test(path)) expect(asked.get(path), path).toBe(1);
+  for (const path of ['/no0.css', '/no2.css', '/within.css']) expect(asked.has(path), path).toBe(false);
+});
+
+test('a font that a script makes an address for is there, in the page and in the picture', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const look = (script: string) => page.evaluate(async ({ script, font }) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ picture: string; problems: string[]; blocked: string[] }> } }).preview;
+    const files: Record<string, Uint8Array> = { 'index.html': new TextEncoder().encode(`<!doctype html><style>p{font:30px Mine,monospace}</style><p>Fonts differ</p><script type="module">${script}</script>`), 'f.woff2': Uint8Array.from(atob(font), (c) => c.charCodeAt(0)) };
+    const { picture, problems } = await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, bytes]) => ({ path, size: bytes.length })), read: async (path: string) => files[path]! })).html, { width: 300, height: 100 });
+    return { picture, problems };
+  }, { script, font });
+  const none = await look('');
+  const own = await look(`const f = new FontFace('Mine', 'url(f.woff2)'); document.fonts.add(await f.load());`);
+  expect(own.picture).not.toBe(none.picture);
+  const address = "const url = URL.createObjectURL(await (await fetch('f.woff2')).blob());";
+  expect(await look(`${address} const f = new FontFace('Mine', 'url(' + url + ')'); document.fonts.add(await f.load());`)).toEqual(own);
+  expect(await look(`${address} const s = document.createElement('style'); s.textContent = '@font-face{font-family:Mine;src:url(' + url + ')}'; document.head.append(s); await document.fonts.load('30px Mine');`)).toEqual(own);
 });
 
 /** What only the browser itself can say how it looks. */

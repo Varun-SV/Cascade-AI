@@ -194,7 +194,7 @@ function run(input: HarnessInput): void {
   const known = (path: string): boolean => has(input.assets, path) || has(input.data, path) || input.pages.includes(path) || pagesOf(path).some((one) => input.pages.includes(one));
   const pathOf = (ref: string): string | null => {
     // An address made from the page's own, as `new URL('data.json', document.baseURI)`: its path is the file's.
-    if (ref.startsWith(input.site)) { try { return decodeURIComponent(new URL(ref).pathname.slice(1)); } catch { return null; } }
+    if (ref.startsWith(input.site)) { try { return decodeURIComponent(new URL(ref).pathname).split('/').filter(Boolean).join('/'); } catch { return null; } }
     const bare = ref.split(/[?#]/)[0]!;
     if (!bare || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(bare)) return null;
     let name = bare;
@@ -421,8 +421,12 @@ function run(input: HarnessInput): void {
     let files: Record<string, string> | undefined;
     /** The addresses of modules for all workers. One of its own where some import each other in a circle: there it matters who is asked first. */
     const shared = new Map<string, string>();
+    /** Whether a worker may start others. Those may be modules of the page. */
+    let nests = false;
+    let nested = false;
     const allFiles = (): Record<string, string> => {
-      if (files) return files;
+      if (files && nested === nests) return files;
+      nested = nests;
       const map = names();
       files = Object.fromEntries([...Object.keys(input.assets), ...Object.keys(input.data)].map((path) => {
         const file = fileOf(path)!;
@@ -438,7 +442,7 @@ function run(input: HarnessInput): void {
         const path = name.slice('cascade-site/'.length);
         if (!name.startsWith('cascade-site/') || siteUrl(path) in files) continue;
         const file = fileOf(path);
-        if (input.loose) files[siteUrl(path)] = JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string; else if (file) files[siteUrl(path)] = address(file.bytes, file.type);
+        if (input.loose || nests) files[siteUrl(path)] = JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string; else if (file) files[siteUrl(path)] = address(file.bytes, file.type);
       }
       return files;
     };
@@ -451,7 +455,9 @@ function run(input: HarnessInput): void {
       return it && it.before + it.loads.map((one) => (within.includes(one.name) ? one.still : one.load)).join('') + it.code;
     };
     /** The code with an address for each module it names. `made` are those of this worker, by name, `within` those it is in the middle of. */
-    const linked = (code: string, map: Record<string, string>, made: Map<string, string>, within: readonly string[]): string => code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
+    const linked = (code: string, map: Record<string, string>, made: Map<string, string>, within: readonly string[]): string => {
+      if (/\bWorker\b/.test(code)) nests = true;
+      return code.replace(/"cascade-site\/(?:[^"\\\n]|\\.)*"/g, (quoted) => {
       const name = JSON.parse(quoted) as string;
       const from = /^data:([^;,]+);base64,(.*)$/s.exec(map[name] ?? '');
       if (!from) return quoted;
@@ -476,8 +482,9 @@ function run(input: HarnessInput): void {
         made.set(key, url);
       }
       return JSON.stringify(url);
-    });
-    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest }, all: Record<string, string>, own: string, site: string, named: typeof from): void => {
+      });
+    };
+    const about = (self: { importScripts?: (...urls: string[]) => void; fetch?: typeof fetch; Request?: typeof Request; XMLHttpRequest?: typeof XMLHttpRequest; Worker?: typeof Worker }, all: Record<string, string>, own: string, site: string, named: typeof from, parts: { about: string; start: string; from: string }): void => {
       const whole = (url: string): string => { try { return new URL(url, own).href; } catch { return url; } };
       const to = (url: string): string => all[whole(url).split(/[?#]/)[0]!] ?? whole(url);
       // It takes over the page's rules, and has no document that a frame could come into.
@@ -486,7 +493,17 @@ function run(input: HarnessInput): void {
       (self as unknown as { cascadeImport: (ref: unknown, base: string) => string }).cascadeImport = (ref, base) => { const name = String(ref); return /^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name) ? to(new URL(name, base).href) : name; };
       // Where it is, by which many look for what lies beside them.
       try { Object.defineProperty(self, 'location', { value: new URL(own), configurable: true }); } catch { /* this browser does not let that be changed */ }
-      const { importScripts, fetch: ask, Request: Asked, XMLHttpRequest: Older } = self;
+      const { importScripts, fetch: ask, Request: Asked, XMLHttpRequest: Older, Worker: Inner } = self;
+      // One that it starts is told the same, and so on.
+      if (Inner) self.Worker = new Proxy(Inner, { construct: (it, [url, how]: [unknown, WorkerOptions?], by) => {
+        const real = whole(String(url));
+        const there = to(real);
+        if (there === real) return Reflect.construct(it, [url, how], by) as object;
+        const module = how?.type === 'module';
+        const begin = module ? `(${parts.start})(self, import(${JSON.stringify(there)}));` : `importScripts(${JSON.stringify(there)});`;
+        const code = `(${parts.about})(self, ${JSON.stringify(all)}, ${JSON.stringify(real)}, ${JSON.stringify(site)}, ${parts.from}, ${JSON.stringify(parts)});\n${begin}`;
+        return Reflect.construct(it, [URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), module ? { ...how, type: 'classic' } : how], by) as object;
+      } });
       if (importScripts) self.importScripts = (...urls) => { importScripts.apply(self, urls.map((url) => to(String(url)))); };
       if (Asked) self.Request = new Proxy(Asked, { construct: (it, [what, ...how]: unknown[], by) => Reflect.construct(it, [Asked.prototype.isPrototypeOf(what as object) ? what : whole(String(what)), ...how], by) as object });
       if (ask) self.fetch = async (what, init) => {
@@ -544,7 +561,7 @@ function run(input: HarnessInput): void {
       // Browsers start no module worker for a page without an origin. A plain one may load the module.
       const module = how?.type === 'module';
       const begin = module ? `(${start})(self, import(${JSON.stringify(address(code, 'text/javascript'))}));` : code;
-      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(siteUrl(path!) + (/[?#].*$/s.exec(String(url))?.[0] ?? ''))}, ${JSON.stringify(input.site)}, ${from});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
+      return new Worker_(address(`(${about})(self, ${JSON.stringify(allFiles())}, ${JSON.stringify(siteUrl(path!) + (/[?#].*$/s.exec(String(url))?.[0] ?? ''))}, ${JSON.stringify(input.site)}, ${from}, ${JSON.stringify({ about: String(about), start: String(start), from: String(from) })});\n${begin}`, 'text/javascript'), module ? { ...how, type: 'classic' } : how);
     };
     made.prototype = Worker_.prototype;
     window.Worker = made as unknown as typeof Worker;
@@ -1105,9 +1122,24 @@ function run(input: HarnessInput): void {
     const rulesOf = (sheet: CSSStyleSheet): CSSRuleList | null => { try { return sheet.cssRules; } catch { return null; } };
     /** Whether an import with these conditions counts here. */
     const holdsNow = (when: string): boolean => {
-      const media = when.replace(/\blayer\b(?:\s*\([^)]*\))?|supports\((?:[^()]|\([^()]*\))*\)/gi, '').trim();
-      return !media || matchMedia(media).matches;
+      let left = when.trim();
+      /** Takes a word with what is in its brackets away from the beginning. Null: it is not there. */
+      const cut = (word: string): string | null => {
+        if (!left.toLowerCase().startsWith(`${word}(`)) return null;
+        let deep = 0;
+        let at = word.length;
+        for (; at < left.length; at++) { if (left[at] === '(') deep++; if (left[at] === ')' && --deep === 0) break; }
+        const inside = left.slice(word.length + 1, at);
+        left = left.slice(at + 1).trim();
+        return inside;
+      };
+      if (cut('layer') === null) left = left.replace(/^layer(?=\s|$)/i, '').trim();
+      const needs = cut('supports');
+      if (needs !== null && !CSS.supports(needs) && !CSS.supports(`(${needs})`)) return false;
+      return !left || matchMedia(left).matches;
     };
+    /** A browser loads some that it does not use, and has a stylesheet for them. */
+    const counted = (r: CSSRule): r is CSSImportRule & { styleSheet: CSSStyleSheet } => r instanceof CSSImportRule && r.styleSheet !== null && holdsNow(r.supportsText ? `supports(${r.supportsText})` : '');
     // One of the site's own files came as data, and a browser takes that for another site's.
     const textIn = (href: string | null): string | null => {
       const data = /^data:text\/css;base64,([^#]*)/.exec(href ?? '')?.[1];
@@ -1123,7 +1155,7 @@ function run(input: HarnessInput): void {
     const linked = (sheet: CSSStyleSheet): string[] => {
       if (off(sheet)) return [];
       const rules = rulesOf(sheet);
-      if (rules) return [...rules].flatMap((r) => (r instanceof CSSImportRule && r.styleSheet ? linked(r.styleSheet) : []));
+      if (rules) return [...rules].flatMap((r) => (counted(r) ? linked(r.styleSheet) : []));
       const own = textIn(sheet.href);
       return own === null ? sheet.href?.startsWith('https:') ? [sheet.href] : [] : importedBy(own, input.site);
     };
@@ -1157,7 +1189,7 @@ function run(input: HarnessInput): void {
       if (off(sheet)) return;
       const rules = rulesOf(sheet);
       if (!rules) { const own = textIn(sheet.href) ?? texts.get(sheet.href ?? ''); if (own) read(own, sheet.href!.startsWith('https:') ? sheet.href! : input.site); return; }
-      for (const r of rules) if (r instanceof CSSImportRule && r.styleSheet) open(r.styleSheet);
+      for (const r of rules) if (counted(r)) open(r.styleSheet);
       // What it names is meant from where it lies.
       faces(rules, sheet.href?.startsWith('https:') ? sheet.href : null);
     };

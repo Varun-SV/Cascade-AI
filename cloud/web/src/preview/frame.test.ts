@@ -9,6 +9,7 @@ describe('what the frame may do', () => {
     const rule = (name: string) => framePolicy().split('; ').find((r) => r.startsWith(name));
     expect(framePolicy()).not.toMatch(/https?:\/\/(?!site\.invalid)/);
     expect(rule('default-src')).toBe("default-src 'none'");
+    expect(rule('font-src')).toBe('font-src data: blob:');
     expect(rule('frame-src')).toBe("frame-src 'none'");
     expect(rule('form-action')).toBe("form-action 'none'");
     expect(outerPage('<p title="x">')).toContain('srcdoc="<p title=&quot;x&quot;>"');
