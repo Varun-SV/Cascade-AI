@@ -160,7 +160,7 @@ interface Props {
   onManageSkills?: () => void;
   onManageConnectors?: () => void;
   /** A suggestion from the empty state, placed in the box for the user to send or edit. */
-  draftRequest?: { text: string; seq: number } | null;
+  draftRequest?: { text: string; seq: number; /** Behind what is in the box already, not in its place. */ add?: boolean } | null;
   /** Every provider is an Azure deployment, which takes no thinking setting. */
   thinkingUnavailable?: boolean;
   /** The run's thinking level, and how to change it (the chat session owns it). */
@@ -225,7 +225,7 @@ export default function Composer({
   useEffect(() => {
     if (!draftRequest) return;
     pageDictation().leave(); // or its next words would be written over this
-    setInput(draftRequest.text);
+    setInput((now) => (draftRequest.add && now.trim() ? `${now.trimEnd()}\n${draftRequest.text}` : draftRequest.text));
     textRef.current?.focus();
   }, [draftRequest]);
 

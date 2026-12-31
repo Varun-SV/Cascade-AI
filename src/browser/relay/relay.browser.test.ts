@@ -1655,8 +1655,8 @@ suite('what a revoke does in a real browser', { timeout: 60_000 }, () => {
   it.each<[PageEndMode, number]>([['blank', 1], ['close', 0]])('pageEnd=%s: a timer stops, and %i tab(s) remain', async (pageEnd, tabs) => {
     const r = await startRig({ pageEnd });
     await r.page.evaluate(setTimer);
-    await sleep(200);
-    expect(timerHits(r)).toBeGreaterThan(0);
+    // It runs once a request has come in. On a busy computer that takes longer than any fixed time.
+    await expect.poll(() => timerHits(r), { timeout: 20_000 }).toBeGreaterThan(0);
     r.lease.revoke('stop');
     await r.serving;
     await sleep(100); // A request already on the wire may still land.

@@ -348,7 +348,7 @@ export class ViewImageTool extends WorkspaceImageTool {
     + 'enhance: true smooths noise and stretches the contrast (in grey) to bring out faint, low-contrast or camouflaged detail: use it on a close-up region when a closer look still cannot make something out. '
     + `Each result lists the looks so far; at most ${MAX_LOOKS} per image, so search by quarters, then close in on what you saw, and do not look at the same part twice. `
     + 'When you have found what you were looking for, annotate_image can mark it on a copy for the user. '
-    + 'Also use it to check what you made before you deliver it: a picture, a chart, or a page of a PDF (page) in a workspace that can show one.';
+    + 'Also use it to check what you made before you deliver it: a picture, a chart, a page of a PDF (page), or a web page (its .html file, with page for further down and width 390 for a phone) in a workspace that can show one. For a web page it also says which errors its scripts had and which files are missing.';
 
   readonly inputSchema = {
     type: 'object',
@@ -357,7 +357,8 @@ export class ViewImageTool extends WorkspaceImageTool {
       region: { type: 'array', items: { type: 'number' }, description: 'Optional: the part to look at, [x, y, width, height] as fractions 0-1 of the whole image (or in its pixels). Omit for the whole image.' },
       grid: { type: 'boolean', description: 'Optional: draw labelled gridlines at each quarter of what is shown.' },
       enhance: { type: 'boolean', description: 'Optional: smooth noise and boost contrast (in grey) to bring out faint or camouflaged detail.' },
-      page: { type: 'number', description: 'Optional, for a PDF: the page to look at, 1 for the first.' },
+      page: { type: 'number', description: 'Optional, for a PDF: the page to look at, 1 for the first. For a web page: the screen, 2 for what comes below the first.' },
+      width: { type: 'number', description: 'Optional, for a web page: how wide the window is, in pixels (320-1920). 1280 when left out; 390 is a phone.' },
     },
     required: ['image'],
   };
@@ -376,13 +377,16 @@ export class ViewImageTool extends WorkspaceImageTool {
     const locator = typeof input['image'] === 'string' ? input['image'].trim() : '';
     if (!locator) return 'Error: image is required: a path from the request or an image tool, or an https:// image address.';
     const page = typeof input['page'] === 'number' && Number.isInteger(input['page']) && input['page'] > 0 ? input['page'] : undefined;
-    // Each page of a PDF is a picture of its own.
-    const lookKey = `${options.sessionId ?? ''}\u0000${options.tierId ?? ''}\u0000${locator}${page ? `#${page}` : ''}`;
+    const web = /\.html?$/i.test(locator) && !/^https?:/i.test(locator);
+    const width = web && typeof input['width'] === 'number' && Number.isFinite(input['width']) ? Math.round(Math.min(1920, Math.max(320, input['width']))) : undefined;
+    // Each page of a PDF is a picture of its own, and so is each width of a web page.
+    const lookKey = `${options.sessionId ?? ''}\u0000${options.tierId ?? ''}\u0000${locator}${page ? `#${page}` : ''}${width ? `@${width}` : ''}`;
     const before = this.looks.get(lookKey) ?? [];
     if (before.length >= MAX_LOOKS) {
       return `You have looked at ${locator} ${before.length} times in this subtask (${before.join('; ')}). Look no more: answer now with what you found, where, and how sure you are, or say plainly that it stayed unclear.`;
     }
-    if (!options.showImage) {
+    // What went wrong in a web page can be read: that much is of use without eyes, too.
+    if (!options.showImage && !(web && this.deps.assets.reader)) {
       return 'Error: the model working on this subtask cannot see images, so view_image cannot show it this one. Say that this part needs a model that can see images; do not guess what the image shows.';
     }
     const region = Array.isArray(input['region']) && input['region'].length ? input['region'] as ViewRegion : undefined;
@@ -401,17 +405,19 @@ export class ViewImageTool extends WorkspaceImageTool {
     // A workspace this machine cannot read (a browser sandbox) shows its own files.
     if (!image && this.deps.assets.reader) {
       try {
-        image = (await this.deps.assets.reader(locator, { ...(page ? { page } : {}), ...(options.signal ? { signal: options.signal } : {}) })) ?? undefined;
+        image = (await this.deps.assets.reader(locator, { ...(page ? { page } : {}), ...(width ? { width } : {}), ...(options.signal ? { signal: options.signal } : {}) })) ?? undefined;
       } catch (err) {
         return `Error: could not show ${locator}: ${err instanceof Error ? err.message : String(err)}`;
       }
     }
     if (!image) {
+      if (web) return `Error: no web page can be shown from ${locator}. Give the path of an .html file in the sandbox; elsewhere, open it with a browser tool if you have one.`;
       if (/\.pdf$/i.test(locator)) return `Error: a PDF cannot be shown here. Render the page you want to check to an image (PNG) with code, and look at that.`;
       const read = await this.readWorkspaceImage(locator, options);
       if (typeof read === 'string') return read;
       image = read.image;
     }
+    if (!options.showImage) return `The page was opened, but the model of this subtask sees no images. This is what could be read of it; do not guess how it looks, and say that nobody looked.\n${image.notes ?? 'It loaded, and nothing in it went wrong.'}`;
     try {
       const enhance = input['enhance'] === true;
       const view = await viewImage(image, { ...(region ? { region } : {}), grid: input['grid'] === true, enhance });
@@ -432,7 +438,8 @@ export class ViewImageTool extends WorkspaceImageTool {
         + `Looked so far (${seen.length}): ${seen.join('; ')}. `
         + (left > 0
           ? `${left} more look${left === 1 ? '' : 's'} left: look closer only at a part you have not seen, or answer.`
-          : 'That was the last look: answer now with what you found, where, and how sure you are.');
+          : 'That was the last look: answer now with what you found, where, and how sure you are.')
+        + (image.notes ? `\n${image.notes}` : '');
     } catch (err) {
       return `Error: ${err instanceof Error ? err.message : String(err)}`;
     }

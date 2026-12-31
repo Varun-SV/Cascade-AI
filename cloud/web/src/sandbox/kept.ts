@@ -14,10 +14,10 @@ interface Held {
   notBack?: true;
 }
 /** What was in it, and the names of what could not be taken out: nobody is to think that those are still there. */
-interface Kept { files: Held[]; lost: string[] }
+interface Kept { files: Held[]; lost: string[]; /** What the user gave, by its fingerprint (sandbox.ts). */ given: ReadonlyMap<string, string> }
 
 /** The files of a chat, to be looked at and saved. */
-export type FilesFrom = Pick<BrowserSandbox, 'files' | 'read'> & { lost?: () => Promise<string[]> };
+export type FilesFrom = Pick<BrowserSandbox, 'files' | 'read' | 'given'> & { lost?: () => Promise<string[]> };
 
 function base64(bytes: Uint8Array): string {
   let out = '';
@@ -37,6 +37,7 @@ export class KeptFiles {
     const files = (async (): Promise<Kept> => {
       const out: Held[] = [];
       let lost: string[] = [];
+      const gave = await sandbox.given?.() ?? [];
       // One that is not running has nothing in it, and asking it for a file would start it again.
       if (sandbox.status === 'ready') {
         // The small ones first: should a large one take the sandbox down, the least is gone with it.
@@ -56,7 +57,7 @@ export class KeptFiles {
       });
       const files = [...older, ...out.filter((f) => !older.some((o) => o.path === f.path))];
       const whole = new Set(out.map((f) => f.path));
-      return { files, lost: [...new Set([...(had?.lost ?? []).filter((p) => !whole.has(p)), ...lost])] };
+      return { files, lost: [...new Set([...(had?.lost ?? []).filter((p) => !whole.has(p)), ...lost])], given: new Map([...had?.given ?? [], ...gave]) };
     })();
     this.held.set(key, files);
   }
@@ -72,6 +73,7 @@ export class KeptFiles {
         if (!file) throw new Error(`No such file: ${path}`);
         return file.bytes;
       },
+      given: async () => (await held).given,
       lost: async () => { const { files, lost } = await held; return lost.map((p) => (files.some((f) => f.path === p) ? `${p} (an earlier version is kept)` : p)); },
     };
   }
@@ -84,7 +86,7 @@ export class KeptFiles {
     const boot = (): Promise<void> => (started ??= (async () => {
       await sandbox.boot();
       const left: Held[] = [];
-      const { files, lost } = await held;
+      const { files, lost, given } = await held;
       for (const file of files) {
         // Closed again meanwhile, to make room: a write would start it anew.
         if (this.held.get(key) !== held) return;
@@ -95,11 +97,13 @@ export class KeptFiles {
         await sandbox.call('file_delete', { path: file.path });
       }
       if (this.held.get(key) !== held) return;
-      if (left.length || lost.length) this.held.set(key, Promise.resolve({ files: left, lost })); else this.held.delete(key);
+      if (left.length || lost.length) this.held.set(key, Promise.resolve({ files: left, lost, given })); else this.held.delete(key);
     })().catch((e: unknown) => { started = undefined; throw e; }));
     return Object.create(sandbox, {
       boot: { value: boot },
       status: { get: () => sandbox.status },
+      // Also of what a run had moved before it was closed.
+      given: { value: async () => new Map([...(await held).given, ...await sandbox.given?.() ?? []]) },
       call: { value: async (tool: string, input: Record<string, unknown>) => {
         try { await boot(); } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
         return sandbox.call(tool, input);

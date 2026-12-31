@@ -9,6 +9,7 @@ export { T2Manager } from './core/tiers/t2-manager.js';
 export { T3Worker } from './core/tiers/t3-worker.js';
 export { withAdded } from './core/steering/changes.js';
 export { tookIn } from './core/steering/standing.js';
+export { GIVEN_DIRS, isGiven } from './core/given-files.js';
 export { RunProgress } from './core/run-progress.js';
 export { putBackInto } from './core/tiers/kept-items.js';
 export { ReasoningStream, withoutReasoning } from './utils/reasoning.js';

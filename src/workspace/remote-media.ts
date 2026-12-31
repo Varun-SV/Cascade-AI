@@ -44,7 +44,9 @@ async function fitForCopy(data: Buffer): Promise<{ data: Buffer; ext?: string } 
 }
 
 /** What a `_snapshot` call answers (protocol.ts INTERNAL_CALLS). */
-interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number }
+interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number; notes?: string }
+/** The most of a page's notes a run is given. */
+const MAX_NOTES = 4000;
 
 function readSnapshot(text: string): Snapshot {
   let j: Partial<Snapshot>;
@@ -69,17 +71,18 @@ export function remoteWorkspaceMedia(remote: Pick<RemoteWorkspace, 'request'>): 
     return path;
   };
 
-  const reader: WorkspaceImageReader = async (path, { page, signal }) => {
+  const reader: WorkspaceImageReader = async (path, { page, width, signal }) => {
     let text: string;
     try {
-      text = await remote.request('_snapshot', { path, ...(page ? { page } : {}) }, signal);
+      text = await remote.request('_snapshot', { path, ...(page ? { page } : {}), ...(width ? { width } : {}) }, signal);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (NOT_THERE.test(message)) return null;
       throw err;
     }
     const s = readSnapshot(text);
-    const image: StoredImage = { bytes: Buffer.from(s.data, 'base64'), mime: s.mime, width: Math.round(s.width), height: Math.round(s.height) };
+    const image: StoredImage = { bytes: Buffer.from(s.data, 'base64'), mime: s.mime, width: Math.round(s.width), height: Math.round(s.height),
+      ...(typeof s.notes === 'string' && s.notes ? { notes: s.notes.slice(0, MAX_NOTES) } : {}) };
     return image;
   };
 

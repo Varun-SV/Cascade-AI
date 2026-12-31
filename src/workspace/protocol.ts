@@ -50,8 +50,9 @@ export type WorkspaceTool = typeof WORKSPACE_TOOLS[number];
 export const isWorkspaceTool = (name: string): name is WorkspaceTool => (WORKSPACE_TOOLS as readonly string[]).includes(name);
 /**
  * Calls the server makes of a workspace itself (RemoteWorkspace.request), never offered to
- * a run as tools. `_snapshot` {path, page?} answers with JSON {mime, data (base64), width,
- * height, pages?}: a picture of the file, a PDF's page rendered, small enough to send. Only
+ * a run as tools. `_snapshot` {path, page?, width?} answers with JSON {mime, data (base64),
+ * width, height, pages?, notes?}: a picture of the file, a PDF's page or a screen of a web page
+ * rendered, small enough to send. `notes` says what went wrong in a web page. Only
  * a browser sandbox answers it; any other workspace says it has no such tool.
  */
 export const INTERNAL_CALLS = ['_snapshot'] as const;

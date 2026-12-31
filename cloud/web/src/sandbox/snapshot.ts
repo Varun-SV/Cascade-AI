@@ -7,13 +7,17 @@
 
 import type { BrowserSandbox } from './sandbox.js';
 import { resolveSandboxFile } from './paths.js';
+import { bundlePage } from '../preview/bundle.js';
+import { checkPage, type PageLook } from '../preview/frame.js';
+import { allowedHosts, withKept } from '../preview/hosts.js';
+import { pageNotes } from '../preview/notes.js';
 
 /** The most bytes a picture sent back may be: as base64 it stays under the protocol's 256K-character result. */
 export const MAX_SNAPSHOT_BYTES = 170 * 1024;
 /** The longest edge a picture is sent at: enough to read a page's text and see its details. */
 export const SNAPSHOT_EDGE = 1600;
 
-export interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number }
+export interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number; notes?: string }
 
 /** Something drawable at a size: a decoded image or a rendered page. */
 export interface Drawable {
@@ -28,6 +32,8 @@ export interface SnapshotDeps {
   image(bytes: Uint8Array): Promise<Drawable>;
   /** Renders one page (1 = first) of a PDF, its longest edge about SNAPSHOT_EDGE; with the page count. */
   pdfPage(bytes: Uint8Array, page: number): Promise<{ page: Drawable; pages: number }>;
+  /** Opens a web page out of sight and takes a picture of one screen of it (preview/frame.ts). */
+  webPage(html: string, opts: { width?: number; screen?: number; hosts?: readonly string[]; signal?: AbortSignal }): Promise<PageLook>;
 }
 
 const IMAGE_TYPES: Array<[RegExp, string]> = [
@@ -75,15 +81,45 @@ export async function encodeToFit(d: Drawable): Promise<{ bytes: Uint8Array; wid
  * has none there, which the server reads as "not in this workspace".
  */
 export async function snapshotFile(
-  sandbox: Pick<BrowserSandbox, 'files' | 'read'>,
+  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'> & Partial<Pick<BrowserSandbox, 'onStatus'>>,
   input: Record<string, unknown>,
   deps: SnapshotDeps = browserDeps,
+): Promise<Snapshot> {
+  // It ends with the sandbox it is of: a page that is open then had leave from a user whose files are gone.
+  const { life } = sandbox;
+  const end = new AbortController();
+  const stopped = (): void => { if (sandbox.life !== life) end.abort(new Error('The sandbox stopped meanwhile, so there is no picture of it.')); };
+  const quiet = sandbox.onStatus?.(stopped);
+  const ended = new Promise<never>((_, no) => { end.signal.addEventListener('abort', () => { no(end.signal.reason as Error); }, { once: true }); });
+  ended.catch(() => {}); // nobody may be waiting just then
+  const check = (): void => { stopped(); end.signal.throwIfAborted(); };
+  const still = async <T>(work: Promise<T>): Promise<T> => { const got = await Promise.race([work, ended]); check(); return got; };
+  try {
+    return await still(look(sandbox, input, deps, still, check, end.signal));
+  } finally { quiet?.(); }
+}
+
+async function look(
+  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'>, input: Record<string, unknown>, deps: SnapshotDeps,
+  still: <T>(work: Promise<T>) => Promise<T>, check: () => void, signal: AbortSignal,
 ): Promise<Snapshot> {
   const asked = typeof input['path'] === 'string' ? input['path'].trim() : '';
   if (!asked) throw new Error('path is required.');
   // Exactly the listed file the path names: never another one whose path it ends with.
-  const hit = resolveSandboxFile(await sandbox.files(), asked);
+  const files = await still(sandbox.files());
+  const hit = resolveSandboxFile(files, asked);
   if (!hit) throw new Error(`No such file in the sandbox: ${asked}`);
+  const number = (name: string) => (typeof input[name] === 'number' && Number.isInteger(input[name]) && (input[name] as number) > 0 ? input[name] as number : undefined);
+  if (/\.html?$/i.test(hit.path)) {
+    // As the user has it before them, with what the site keeps.
+    const { html, missing, own } = withKept(sandbox, await still(bundlePage(hit.path, { files, check, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) })));
+    const width = number('width');
+    const screen = number('page');
+    const seen = await deps.webPage(html, { signal, hosts: allowedHosts(sandbox, own), ...(width ? { width } : {}), ...(screen ? { screen } : {}) });
+    const drawn = await deps.image(Uint8Array.from(atob(seen.picture.split(',')[1]!), (c) => c.charCodeAt(0)));
+    const fit = await encodeToFit(drawn);
+    return { mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: seen.screens, notes: pageNotes(seen, missing) };
+  }
   const bytes = await sandbox.read(hit.path);
 
   if (isPdf(bytes)) {
@@ -141,6 +177,7 @@ function loadPdfJs(): Promise<PdfJs> {
 }
 
 export const browserDeps: SnapshotDeps = {
+  webPage: checkPage,
   async image(bytes) {
     const bitmap = await createImageBitmap(new Blob([bytes as BlobPart]));
     return { width: bitmap.width, height: bitmap.height, encode: encodeFrom(bitmap, bitmap.width, bitmap.height) };

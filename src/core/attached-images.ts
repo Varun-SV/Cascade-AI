@@ -21,11 +21,12 @@
  *   an attached image is routed to one).
  */
 import type { ConversationMessage, ImageAttachment } from '../types.js';
+import { GIVEN_DIRS } from './given-files.js';
 import type { ImageAssets } from '../media/report-images.js';
 import { type ImageFetch, fetchImage, loadSharp } from '../media/report-images.js';
 
 /** Where a run's attached images are kept, relative to the workspace. */
-export const ATTACHED_DIR = '.cascade/inputs';
+export const ATTACHED_DIR = GIVEN_DIRS.images;
 /** Images taken from one message, at most: pasted ones and addresses together. */
 export const MAX_ATTACHED_IMAGES = 6;
 /** Pictures view_image may hand a worker for one request, at most. */

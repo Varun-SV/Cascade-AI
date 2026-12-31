@@ -9,6 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { GIVEN_DIRS } from '#cascade-ai';
 import { isPlaintextMime } from './documents.js';
 import type { RunWorkspace } from './workspace-relay.js';
 import type { SandboxRuntime, SandboxTransport } from './browser-sandbox.js';
@@ -95,7 +96,7 @@ export async function putDocuments(remote: Pick<RunWorkspace['remote'], 'request
       if (content.length > MAX_WRITE_CHARS) continue;
       let path: string | undefined;
       for (let n = 1; n <= MAX_SAME_NAME && !path && !signal?.aborted; n++) {
-        const candidate = `attached/${stem}${n > 1 ? ` (${n})` : ''}${ext ?? ''}`;
+        const candidate = `${GIVEN_DIRS.documents}/${stem}${n > 1 ? ` (${n})` : ''}${ext ?? ''}`;
         if (await isFree(candidate)) path = candidate;
       }
       if (signal?.aborted) return put; // The run is over: nothing waits for a tab that may not answer.

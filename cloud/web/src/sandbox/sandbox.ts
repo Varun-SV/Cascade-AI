@@ -6,6 +6,8 @@
 // One sandbox per tab and runtime, booted on first use and kept for later runs in the
 // tab, so a follow-up message finds the files the last run left.
 
+import { isGiven } from '../../../../src/core/given-files.js';
+import { digest } from '../preview/digest.js';
 import { LINUX_SANDBOX_TOOLS, PYTHON_SANDBOX_TOOLS, type SandboxToolDefinition } from './tools.js';
 import { makeRunnerWorker } from './runnerFrame.js';
 export { PYODIDE_VERSION } from './pyodideVersion.js';
@@ -39,6 +41,15 @@ export interface BrowserSandbox {
   files(): Promise<SandboxFile[]>;
   read(path: string): Promise<Uint8Array>;
   onStatus(fn: (s: SandboxStatus, detail?: string) => void): () => void;
+  /**
+   * The files that the user gave, by their fingerprint, with the path they came at: to know one again wherever a run
+   * puts it, also when the first is gone.
+   */
+  given?(): Promise<ReadonlyMap<string, string>>;
+  /** Counts up when it starts anew, without its files. */
+  readonly life?: number;
+  /** Told after each call that can have changed files: a script or a command does, as well as file_write. */
+  onWork?(fn: () => void): () => void;
   dispose(): void;
 }
 
@@ -108,14 +119,28 @@ function createWorkerSandbox(spec: {
   let status: SandboxStatus = 'idle';
   let booting: Promise<void> | null = null;
   let seq = 0;
+  let life = 0;
+  const given = new Map<string, string>();
+  let noting: Promise<unknown> = Promise.resolve();
+  /** They all come this way: the documents and pictures of a message are written by the run's server. */
+  const note = (input: Record<string, unknown>): void => {
+    const { path, content, encoding } = input;
+    if (typeof path !== 'string' || typeof content !== 'string' || !isGiven(path)) return;
+    noting = noting.then(async () => {
+      const bytes = encoding === 'base64' ? Uint8Array.from(atob(content), (c) => c.charCodeAt(0)) : new TextEncoder().encode(content);
+      given.set(await digest(bytes), path);
+    }).catch(() => undefined);
+  };
   const pending = new Map<string, { resolve(v: unknown): void; reject(e: Error): void }>();
   const listeners = new Set<(s: SandboxStatus, detail?: string) => void>();
+  const workers = new Set<() => void>();
   // One call at a time: the worker runs one thing at once anyway, and order matters to a shell.
   let queue: Promise<unknown> = Promise.resolve();
 
   const setStatus = (s: SandboxStatus, detail?: string) => { status = s; for (const fn of listeners) fn(s, detail); };
 
   const stop = (why: string) => {
+    if (worker) life++;
     worker?.terminate();
     worker = null;
     booting = null;
@@ -183,8 +208,11 @@ function createWorkerSandbox(spec: {
     label: spec.label,
     tools: spec.tools,
     get status() { return status; },
+    get life() { return life; },
+    given: async () => { await noting; return given; },
     boot,
     call: (tool, input) => serial(async () => {
+      if (tool === 'file_write') note(input);
       try {
         await boot();
         const json = await ask<string>({ type: 'call', tool, input: JSON.stringify(input) }, callLimit);
@@ -192,6 +220,9 @@ function createWorkerSandbox(spec: {
         return r.ok ? { ok: true, output: String(r.output) } : { ok: false, error: String(r.error) };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      } finally {
+        // One that failed can have written something before it did.
+        if (tool !== 'file_read' && tool !== 'file_list') for (const fn of workers) fn();
       }
     }),
     files: () => serial(async () => {
@@ -203,6 +234,7 @@ function createWorkerSandbox(spec: {
       return ask<Uint8Array>({ type: 'read', path }, spec.readLimitMs ?? 30_000);
     }),
     onStatus: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    onWork: (fn) => { workers.add(fn); return () => { workers.delete(fn); }; },
     dispose: () => { stop('The sandbox was closed.'); setStatus('idle'); },
   };
 }

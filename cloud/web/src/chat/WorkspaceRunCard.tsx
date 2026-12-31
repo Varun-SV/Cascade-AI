@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FolderOpen, FileText, ChevronRight, Loader2, Info, ShieldQuestion } from 'lucide-react';
 import {
   changedSinceReadFiles, collectChangedFiles, editDiff,
   type ChangeOp, type ChangedFile, type WorkspaceRunView,
 } from '../lib/workspaceRun.js';
+import { useSandboxKey } from '../sandbox/useSandboxKey.js';
 import type { BrowserSandbox, SandboxRuntime } from '../sandbox/sandbox.js';
 import SandboxFiles from './SandboxFiles.js';
+import SitePreview from './SitePreview.js';
 
 interface Props {
   view: WorkspaceRunView | undefined;
@@ -13,7 +15,9 @@ interface Props {
   awaitingConsent: boolean;
   awaitingDeviceName: string;
   /** The chat's sandbox in this tab, for a run that works in it (App passes it; null: none). */
-  sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read'> | null;
+  sandboxFor?: (runId: string, runtime: SandboxRuntime) => OwnSandbox | null;
+  /** Puts words into the message box (a part of the previewed page to change). */
+  onAsk?: (text: string) => void;
 }
 
 /** The device id the server gives a run that works in the sandbox in this tab (cloud/server/src/browser-sandbox.ts). */
@@ -26,7 +30,7 @@ const note = 'flex items-center gap-2 text-[12.5px] text-ink-300';
  * for, and which files it changed. Shows the label the user gave the folder and the computer's
  * name, never a path.
  */
-export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDeviceName, sandboxFor = () => null }: Props) {
+export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDeviceName, sandboxFor = () => null, onAsk }: Props) {
   const changed = collectChangedFiles(view);
   if (!view && !awaitingConsent) return null;
   const inSandbox = view?.device.id === SANDBOX_DEVICE;
@@ -74,8 +78,24 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
         </>
       )}
       {changed.length > 0 && <ChangedFiles files={changed} title={inSandbox ? 'Files changed in the sandbox' : 'Files changed in your workspace'} />}
-      {view && inSandbox && <SandboxFiles sandbox={sandboxFor(view.runId, runtime)} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} />}
+      {view && inSandbox && <InSandbox sandbox={sandboxFor(view.runId, runtime)} version={`${view.runId}:${view.status}:${view.changes.reduce((n, c) => n + c.ops.length, 0)}`} {...(onAsk ? { onAsk } : {})} />}
     </div>
+  );
+}
+
+type OwnSandbox = Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life' | 'onWork'> & Partial<Pick<BrowserSandbox, 'onStatus'>>;
+
+/** What the run makes in this tab's sandbox: a website, live, and the files. Looked up again after each of its calls. */
+function InSandbox({ sandbox, version, onAsk }: { sandbox: OwnSandbox | null; version: string; onAsk?: (text: string) => void }) {
+  const [calls, setCalls] = useState(0);
+  const key = useSandboxKey(sandbox);
+  useEffect(() => sandbox?.onWork?.(() => setCalls((n) => n + 1)), [sandbox]);
+  const now = `${version}:${calls}`;
+  return (
+    <>
+      <SitePreview sandbox={sandbox} version={now} {...(onAsk ? { onAsk } : {})} />
+      <SandboxFiles key={key} sandbox={sandbox} version={now} />
+    </>
   );
 }
 

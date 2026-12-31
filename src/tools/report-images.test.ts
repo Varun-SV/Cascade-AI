@@ -353,6 +353,26 @@ describe('view_image', () => {
     expect(await tool.execute({ image: 'book.pdf', page: 4 }, { showImage } as never)).toMatch(/Looked so far \(1\)/);
   });
 
+  it('shows a web page at a width of its own, with what went wrong in it, which a model without eyes can read too', async () => {
+    const assets = new ImageAssets();
+    const asked: unknown[] = [];
+    assets.setReader(async (path, { page, width }) => {
+      asked.push([path, page, width]);
+      return { bytes: await picture(390, 800), mime: 'image/jpeg', width: 390, height: 800, notes: 'Errors the page reported:\n- x is not defined' };
+    });
+    const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;
+    const { views, showImage } = shown();
+    expect(await tool.execute({ image: 'site/index.html', width: 390.4, page: 2 }, { showImage } as never)).toMatch(/^Showing the whole image[^]*- x is not defined$/);
+    expect(views).toHaveLength(1);
+    const blind = await tool.execute({ image: 'site/index.html', width: 99999 }, {} as never);
+    expect(blind).toMatch(/^The page was opened[^]*do not guess how it looks[^]*- x is not defined$/);
+    // A width is of a web page only.
+    await tool.execute({ image: 'a.png', width: 390 }, { showImage } as never);
+    expect(asked).toEqual([['site/index.html', 2, 390], ['site/index.html', undefined, 1920], ['a.png', undefined, undefined]]);
+    // Any other picture stays out of reach without them.
+    expect(await tool.execute({ image: 'a.png' }, {} as never)).toMatch(/^Error: the model working on this subtask cannot see/);
+  });
+
   it('says what went wrong when the workspace cannot show the file, and asks for a rendered page for a PDF it has no reader for', async () => {
     const assets = new ImageAssets();
     const tool = buildReportImageTools({ assets, sink: sinkInto().sink }, { web: false, imageSource: true }).find((t) => t.name === 'view_image')!;

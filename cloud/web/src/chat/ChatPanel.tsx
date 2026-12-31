@@ -36,7 +36,7 @@ interface Props {
   /** The environment picker in the composer; absent when the server has no workspace relay. */
   workspace?: WorkspacePicker;
   /** The run working in a folder on the user's computer, if this conversation has one. */
-  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read'> | null; offer?: SandboxOffer; onAnswerOffer?: (on: boolean) => void };
+  workspaceRun?: { view: WorkspaceRunView | undefined; awaitingConsent: boolean; awaitingDeviceName: string; sandboxFor?: (runId: string, runtime: SandboxRuntime) => Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life' | 'onWork'> & Partial<Pick<BrowserSandbox, 'onStatus'>> | null; offer?: SandboxOffer; onAnswerOffer?: (on: boolean) => void };
   /** Saves a file a reply links to from this chat's sandbox; absent when there is none. */
   openLocalFile?: OpenLocalFile;
   /** Every file in this chat's sandboxes now: a reply's backticked paths that are there get a card. */
@@ -172,7 +172,7 @@ export default function ChatPanel({
   const statusMarkRef = useRef<HTMLSpanElement>(null);
   const wasBusy = useRef(busy);
   const [activityOpen, setActivityOpen] = useState(false);
-  const [draftRequest, setDraftRequest] = useState<{ text: string; seq: number } | null>(null);
+  const [draftRequest, setDraftRequest] = useState<{ text: string; seq: number; add?: boolean } | null>(null);
   // A prompt poured into the landing page before signing in lands in the
   // composer, ready to edit or send. Taken once, and never sent by itself.
   useEffect(() => {
@@ -350,7 +350,7 @@ export default function ChatPanel({
                 )}
                 {workspaceRun?.offer && <SandboxOfferCard offer={workspaceRun.offer} onAnswer={workspaceRun.onAnswerOffer ?? (() => {})} />}
                 {workspaceRun && (
-                  <WorkspaceRunCard view={workspaceRun.view} awaitingConsent={workspaceRun.awaitingConsent} awaitingDeviceName={workspaceRun.awaitingDeviceName} {...(workspaceRun.sandboxFor ? { sandboxFor: workspaceRun.sandboxFor } : {})} />
+                  <WorkspaceRunCard view={workspaceRun.view} awaitingConsent={workspaceRun.awaitingConsent} awaitingDeviceName={workspaceRun.awaitingDeviceName} onAsk={(text) => setDraftRequest({ text, seq: Date.now(), add: true })} {...(workspaceRun.sandboxFor ? { sandboxFor: workspaceRun.sandboxFor } : {})} />
                 )}
                 {knowledgeNotice && (
                   <div className={note}><Search size={14} className="shrink-0 text-ink-500" /><span>{knowledgeNotice}</span></div>

@@ -57,6 +57,13 @@ describe('remoteWorkspaceMedia: the reader', () => {
     expect(image!.bytes.equals(jpeg)).toBe(true);
   });
 
+  it('asks for a web page at a width, and passes on what went wrong in it, not without end', async () => {
+    const { calls, remote } = workspace(() => JSON.stringify({ mime: 'image/png', data: 'eA==', width: 390, height: 40, notes: 'e'.repeat(9000) }));
+    const image = await remoteWorkspaceMedia(remote).reader('index.html', { width: 390 });
+    expect(calls).toEqual([{ tool: '_snapshot', input: { path: 'index.html', width: 390 } }]);
+    expect(image!.notes).toHaveLength(4000);
+  });
+
   it('is null when the workspace has no such file, so view_image looks elsewhere', async () => {
     const { remote } = workspace(() => new Error('No such file in the sandbox: nope.png'));
     expect(await remoteWorkspaceMedia(remote).reader('nope.png', {})).toBeNull();

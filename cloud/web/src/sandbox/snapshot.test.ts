@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { digest } from '../preview/digest';
+import { allowHosts, keep } from '../preview/hosts';
 import { MAX_SNAPSHOT_BYTES, SNAPSHOT_EDGE, encodeToFit, isPdf, sniffImage, snapshotFile, type Drawable, type SnapshotDeps } from './snapshot';
+import type { SandboxStatus } from './sandbox';
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const bytes = (head: number[] | string, size = 16) => {
@@ -50,6 +53,7 @@ describe('snapshotFile', () => {
   const deps = (over: Partial<SnapshotDeps> = {}): SnapshotDeps => ({
     image: vi.fn(async () => drawable(800, 600, () => 500).d),
     pdfPage: vi.fn(async () => ({ page: drawable(1236, 1600, () => 2000).d, pages: 8 })),
+    webPage: vi.fn(async () => ({ picture: `data:image/png;base64,${btoa('png')}`, width: 1280, height: 1600, screen: 1, screens: 3, title: 'T', problems: ['ReferenceError: x'], blocked: [] })),
     ...over,
   });
 
@@ -65,6 +69,93 @@ describe('snapshotFile', () => {
     const snap = await snapshotFile(sandbox({ 'book.pdf': bytes('%PDF-1.7') }), { path: '/home/sandbox/book.pdf', page: 3 }, d);
     expect(d.pdfPage).toHaveBeenCalledWith(expect.any(Uint8Array), 3);
     expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 8 });
+  });
+
+  it('opens a web page with the files it uses, and says what went wrong in it', async () => {
+    const d = deps();
+    const text = (s: string) => new TextEncoder().encode(s);
+    const snap = await snapshotFile(sandbox({ 'site/index.html': text('<link rel="stylesheet" href="a.css"><img src="no.png">'), 'site/a.css': text('h1{color:red}') }), { path: 'site/index.html', width: 390, page: 2 }, d);
+    const [html, opts] = vi.mocked(d.webPage).mock.calls[0]!;
+    expect(html).toContain(`href="data:text/css;base64,${btoa('h1{color:red}')}"`);
+    expect(opts).toEqual({ hosts: [], width: 390, screen: 2, signal: expect.any(AbortSignal) as AbortSignal });
+    expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 3 });
+    expect(snap.notes).toContain('site/no.png');
+    expect(snap.notes).toContain('ReferenceError: x');
+  });
+
+  it('opens each page with the hosts that the user allowed for what is in it, and is the same still', async () => {
+    const text = (t: string) => new TextEncoder().encode(t);
+    const image = '.cascade/inputs/r2/image-1.png';
+    const [x, y, photo] = [text('X'), text('Y'), text('PHOTO')];
+    const files: Record<string, Uint8Array> = {
+      'one.html': text('<img src="attached/x.png">'), 'two.html': text('<img src="attached/y.png">'), 'plain.html': text('<p>none</p>'), 'both.html': text('<img src="attached/x.png"><img src="attached/y.png">'), 'hero.html': text('<img src="hero.png">'),
+      'attached/x.png': x!, 'attached/y.png': y!, 'hero.png': text('drawn'),
+    };
+    const gave = new Map([[await digest(x!), 'attached/x.png'], [await digest(y!), 'attached/y.png'], [await digest(photo!), image]]);
+    const box = { life: 0, files: async () => Object.entries(files).map(([path, b]) => ({ path, size: b.length })), read: async (path: string) => files[path]!, given: async () => gave };
+    const hosts = async (path: string) => { const d = deps(); await snapshotFile(box, { path }, d); return vi.mocked(d.webPage).mock.calls[0]![1].hosts; };
+    const all = (...paths: string[]) => Promise.all(paths.map(hosts));
+    allowHosts(box, ['a.test'], [await digest(x!)]);
+    allowHosts(box, ['b.test'], [await digest(y!)]);
+    expect(await all('one.html', 'two.html', 'plain.html', 'both.html', 'hero.html')).toEqual([['a.test'], ['b.test'], ['a.test', 'b.test'], [], ['a.test', 'b.test']]);
+    allowHosts(box, ['c.test'], []);
+    expect(await all('one.html', 'plain.html')).toEqual([['a.test'], ['a.test', 'b.test', 'c.test']]);
+    // Another file by the name that was allowed, of the same size.
+    files['attached/x.png'] = text('Z');
+    expect(await all('one.html')).toEqual([[]]);
+    files['attached/x.png'] = x!;
+    expect(await all('one.html')).toEqual([['a.test']]);
+    // A picture that the user pasted, moved to where the site has its own.
+    files['hero.png'] = photo!;
+    expect(await all('hero.html')).toEqual([[]]);
+    // What the site keeps is there for the look as well, with what it may hold of the user's.
+    keep(box, { local: { cart: 'two loaves' }, session: {}, cookies: {} }, { own: [await digest(y!)], theirs: ['attached/y.png'] });
+    const d = deps();
+    await snapshotFile(box, { path: 'plain.html' }, d);
+    const [html, opts] = vi.mocked(d.webPage).mock.calls[0]!;
+    expect(html).toContain('"cart":"two loaves"');
+    expect(opts.hosts).toEqual(['b.test']);
+    // It started anew: nothing of before holds.
+    box.life = 1;
+    expect(await all('one.html', 'plain.html')).toEqual([[], []]);
+  });
+
+  it('ends with the sandbox it is of, wherever it is just then', async () => {
+    const all = sandbox({ 'index.html': new TextEncoder().encode('<link rel="stylesheet" href="a.css"><img src="a.png">'), 'a.css': new Uint8Array(1), 'a.png': new Uint8Array(1) });
+    const told = new Set<(s: SandboxStatus) => void>();
+    const box = { ...all, life: 0, onStatus: (fn: (s: SandboxStatus) => void) => { told.add(fn); return () => { told.delete(fn); }; } };
+    const restart = () => { box.life++; for (const fn of told) fn('idle'); };
+    // While the page is open: its frame is told to go, and nobody waits for it.
+    const d = deps();
+    vi.mocked(d.webPage).mockReturnValue(new Promise(() => {}));
+    const open = snapshotFile(box, { path: 'index.html' }, d);
+    await vi.waitFor(() => { expect(d.webPage).toHaveBeenCalled(); });
+    const { signal } = vi.mocked(d.webPage).mock.calls[0]![1];
+    expect(signal!.aborted).toBe(false);
+    restart();
+    expect(signal!.aborted).toBe(true);
+    await expect(open).rejects.toThrow('The sandbox stopped meanwhile');
+    expect(told.size).toBe(0);
+    // While its files are read: it is not opened at all. Also where the sandbox says nothing.
+    for (const quiet of [false, true]) {
+      const before = deps();
+      let read!: () => void;
+      const reads: string[] = [];
+      const held = { ...box, get life() { return box.life; }, ...(quiet ? { onStatus: undefined } : {}), read: async (path: string) => { reads.push(path); await new Promise<void>((r) => { read = r; }); return all.read(path); } };
+      const early = snapshotFile(held, { path: 'index.html' }, before);
+      await vi.waitFor(() => { expect(read).toBeDefined(); });
+      restart();
+      read();
+      await expect(early).rejects.toThrow('The sandbox stopped meanwhile');
+      expect(before.webPage).not.toHaveBeenCalled();
+      // Nor is any other file of the page read: that could start the sandbox anew.
+      await new Promise((r) => { setTimeout(r, 50); });
+      expect(reads).toEqual(['index.html']);
+    }
+    // Only another state of the same one changes nothing.
+    const fine = deps();
+    vi.mocked(fine.webPage).mockImplementation(async () => { for (const fn of told) fn('idle'); return deps().webPage('', {}); });
+    await expect(snapshotFile(box, { path: 'index.html' }, fine)).resolves.toMatchObject({ pages: 3 });
   });
 
   it('shows exactly the file named, with a file of the same name at the top level too, and nothing for a missing nested one', async () => {
