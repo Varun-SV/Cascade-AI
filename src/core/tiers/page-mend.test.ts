@@ -69,13 +69,15 @@ const siteRun = (repairScript = false) => start('T3', {
 const run = { prompt: 'Save a menu as index.html.', approvalCallback: async () => ({ approved: true, always: true }) };
 
 describe('checking the pages before handing them over', () => {
-  it.each(['read-only', 'tracking unsupported', 'page written', 'mixed writes'])('only repairs affected pages after remote Python (%s)', async (mode) => {
+  it.each(['read-only', 'tracking unsupported', 'page written', 'mixed writes', 'failed after write', 'failed without write'])('only repairs affected pages after remote Python (%s)', async (mode) => {
     const mixed = mode === 'mixed writes';
-    const changed = mixed || mode === 'page written';
+    const failed = mode.startsWith('failed');
+    const changed = mixed || mode === 'page written' || mode === 'failed after write';
     const page = mixed ? 'contact.html' : 'index.html';
-    const code = changed ? `open("${page}", "w").write("<script>showMenu()</script>")` : 'print(sum([2, 3]))';
+    const action = changed ? `open("${page}", "w").write("<script>showMenu()</script>")` : 'print(sum([2, 3]))';
+    const code = failed ? action + '; raise Exception("later step failed")' : action;
     const fault = 'showMenu is not defined';
-    const python = vi.fn(async () => changed ? `Wrote ${page}` : '5');
+    const python = vi.fn(async () => failed ? 'Execution failed: later step failed' : changed ? `Wrote ${page}` : '5');
     const write = vi.fn(async (input: Record<string, unknown>) => `Saved ${input.path}`);
     const fixed = () => write.mock.calls.some(([input]) => input.path === page);
     const { cascade, of } = await start('T3', {
@@ -121,7 +123,7 @@ describe('checking the pages before handing them over', () => {
   it.each(['_pages', '_snapshot', 'missing faults'])('reports an unverified repair when the recheck fails (%s)', async (failure) => {
     const { cascade } = await siteRun();
     let attempts = 0;
-    const { pages } = remoteWorkspaceMedia({ request: async (tool) => {
+    const { pages } = remoteWorkspaceMedia({ scriptCalled: false, request: async (tool) => {
       if (tool === '_pages') attempts++;
       if (attempts > 1 && tool === failure) throw new Error('Browser disconnected');
       if (tool === '_pages') return '["index.html"]';

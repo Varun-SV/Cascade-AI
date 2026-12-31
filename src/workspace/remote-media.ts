@@ -62,7 +62,7 @@ function readSnapshot(text: string): Snapshot {
 /** A workspace's answer that means the file is not there: view_image then looks elsewhere. */
 const NOT_THERE = /no such file|not found|does not exist|ENOENT|FileNotFoundError/i;
 
-export function remoteWorkspaceMedia(remote: Pick<RemoteWorkspace, 'request'>): { mirror: MediaMirror; reader: WorkspaceImageReader; pages: WebPages } {
+export function remoteWorkspaceMedia(remote: Pick<RemoteWorkspace, 'request' | 'scriptCalled'>): { mirror: MediaMirror; reader: WorkspaceImageReader; pages: WebPages } {
   const mirror: MediaMirror = async (asset) => {
     if (!asset.mimeType.startsWith('image/')) return null;
     const fit = await fitForCopy(asset.data);
@@ -94,6 +94,7 @@ export function remoteWorkspaceMedia(remote: Pick<RemoteWorkspace, 'request'>): 
   const pages: WebPages = {
     // Older tabs return an array of all existing pages. Only a change report is evidence.
     scriptChanges: async (signal) => {
+      if (remote.scriptCalled === false) return [];
       const report = JSON.parse(await remote.request('_pages', { scriptChanges: true }, signal)) as { changed?: unknown } | null;
       return readChanged(report?.changed);
     },

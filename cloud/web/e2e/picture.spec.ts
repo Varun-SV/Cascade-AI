@@ -250,8 +250,32 @@ test('repair presses only controls a user can reach, including SVG and below the
     expect.stringContaining('After a click on “Buy”: ReferenceError: buy is not defined'),
   ]);
   expect(await errors(`<button onclick="behind()">Behind</button>
+    <div><template shadowrootmode="closed"><button onclick="behindModal()">Behind modal</button></template></div>
     <dialog><button onclick="confirmOrder()">Order</button></dialog><script>document.querySelector('dialog').showModal()</script>
   `)).toEqual([expect.stringContaining('After a click on “Order”: ReferenceError: confirmOrder is not defined')]);
+  expect(await errors(`
+    <div aria-hidden="true"><template shadowrootmode="closed"><button onclick="hiddenHost()">Hidden</button></template></div>
+    <div style="position:relative">
+      <div><template shadowrootmode="open"><button onclick="coveredHost()">Covered</button></template></div>
+      <div style="position:absolute;inset:0"></div>
+    </div>
+    <div id="shop"><template shadowrootmode="open">
+      <button onclick="showCart()"><span>Cart</span></button>
+      <div style="position:relative">
+        <div><template shadowrootmode="closed"><button onclick="coveredInside()">Covered inside</button></template></div>
+        <div style="position:absolute;inset:0"></div>
+      </div>
+      <div style="height:500px"></div>
+      <div><template shadowrootmode="closed"><button onclick="pay()">Pay</button></template></div>
+      <div id="actions"></div>
+    </template></div>
+    <script>document.querySelector('#shop').shadowRoot.getElementById('actions').attachShadow({mode:'closed'}).innerHTML =
+      '<svg role="button" aria-label="Send" width="24" height="24" onclick="sendOrder()"></svg>'</script>
+  `)).toEqual([
+    expect.stringContaining('After a click on “Cart”: ReferenceError: showCart is not defined'),
+    expect.stringContaining('After a click on “Pay”: ReferenceError: pay is not defined'),
+    expect.stringContaining('After a click on “Send”: ReferenceError: sendOrder is not defined'),
+  ]);
 });
 
 test('a page that is looked at is gone as soon as nobody may look any more', async ({ page }) => {

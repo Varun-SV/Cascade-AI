@@ -31,8 +31,8 @@ const MAX_PAGES = 8;
 const MAX_FAULTS = 12;
 
 const WEB = /\.(html?|css|m?js|json|svg)$/i;
-/** Whether any page may look or work otherwise than before the run. `ranScript`: a script may have written any file. */
-export const touchesPages = (touched: readonly string[], ranScript: boolean): boolean => ranScript || touched.some((f) => WEB.test(f));
+/** Script changes may still be pending until the sandbox sends its report. */
+export const touchesPages = (touched: readonly string[], pendingReport: boolean): boolean => pendingReport || touched.some((f) => WEB.test(f));
 
 /** A page that cannot be opened is no new fault, but stays unverified if it failed before. */
 export async function pageFaults(pages: WebPages, touched: readonly string[], signal?: AbortSignal, unverified = new Set<string>()): Promise<PageFaults[]> {

@@ -1718,7 +1718,16 @@ function run(input: HarnessInput): void {
 
   /** A click from code bypasses hit testing. First find a point a user could reach in this frame. */
   const reachable = (el: Element): boolean => {
-    if (el.matches(':disabled, [disabled]') || el.closest('[hidden], [inert], [aria-disabled="true" i], [aria-hidden="true" i]')) return false;
+    // From one tree out, a hit on a component's contents is a hit on its host.
+    const path: [Document | ShadowRoot, Element][] = [];
+    for (let target = el;;) {
+      if (target.matches(':disabled, [disabled]') || target.closest('[hidden], [inert], [aria-disabled="true" i], [aria-hidden="true" i]')) return false;
+      const tree = target.getRootNode();
+      if (tree === document) { path.push([document, target]); break; }
+      if (!(tree instanceof ShadowRoot)) return false;
+      path.push([tree, target]);
+      target = tree.host;
+    }
     if (getComputedStyle(el).pointerEvents === 'none' || el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return false;
     const box = el.getBoundingClientRect();
     if (!box.width || !box.height) return false;
@@ -1738,8 +1747,11 @@ function run(input: HarnessInput): void {
       // A label or icon inside the control can receive the click. Try the sides
       // too, since an overlay may cover only the middle.
       for (const [x, y] of [[.5, .5], [.15, .15], [.85, .15], [.15, .85], [.85, .85]] as const) {
-        const hit = document.elementFromPoint(left + x * (right - left), top + y * (bottom - top));
-        if (el.contains(hit)) return true;
+        const px = left + x * (right - left), py = top + y * (bottom - top);
+        if (path.every(([tree, target]) => {
+          const hit = tree.elementFromPoint(px, py);
+          return target === el ? el.contains(hit) : hit === target;
+        })) return true;
       }
     }
     return false;
@@ -1748,10 +1760,20 @@ function run(input: HarnessInput): void {
   const press = async (): Promise<number> => {
     const seen = new Set<Element>();
     const end = performance.now() + 4000;
+    const find = (tree: Document | ShadowRoot): Element | undefined => {
+      const walk = document.createTreeWalker(tree, NodeFilter.SHOW_ELEMENT);
+      for (let el = walk.nextNode(); el instanceof Element; el = walk.nextNode()) {
+        if (!seen.has(el) && el.matches('button, [role=button], [onclick], input[type=button], input[type=submit], summary') && reachable(el)) return el;
+        const inside = insides.get(el) ?? el.shadowRoot;
+        if (inside) {
+          const next = find(inside);
+          if (next) return next;
+        }
+      }
+    };
     // Asked for anew each time: one can bring up others.
     for (let next: Element | undefined; seen.size < 40 && performance.now() < end; seen.add(next)) {
-      next = [...document.querySelectorAll('button, [role=button], [onclick], input[type=button], input[type=submit], summary')]
-        .find((el) => !seen.has(el) && reachable(el));
+      next = find(document);
       if (!next) break;
       pressing = (next.getAttribute('aria-label') || next.textContent || (next as HTMLInputElement).value || next.id || next.tagName).replace(/\s+/g, ' ').trim().slice(0, 40);
       // SVG controls can handle a click but have no HTMLElement.click() method.

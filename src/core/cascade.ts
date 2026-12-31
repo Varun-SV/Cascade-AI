@@ -3008,12 +3008,11 @@ ${prompt}`
       const unverified = new Set<string>();
       const inspect = async () => {
         const touched = Object.values(workTouched(this.router, this.toolRegistry)).flat();
-        const script = (this.router.peekRunMemory?.()?.scriptElsewhere?.() ?? 0) > 0;
-        if (!touchesPages(touched, script)) return [];
+        if (!touchesPages(touched, !!pages.scriptChanges)) return [];
         steering?.beginPageCheck();
-        // Running code is reason to ask what changed. A read-only script must never
-        // send a pre-existing page to a repair worker, even on an older browser.
-        if (script && pages.scriptChanges) {
+        // A command can write a page and then fail, including in a retry.
+        // Only the sandbox knows what actually changed in this run.
+        if (pages.scriptChanges) {
           const generated = await pages.scriptChanges(options.signal).catch(() => []);
           options.signal?.throwIfAborted();
           touched.push(...generated);
