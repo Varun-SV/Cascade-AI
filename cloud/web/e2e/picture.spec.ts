@@ -222,6 +222,38 @@ test('files named only by a click reach the repair check', async ({ page }) => {
   expect(result.failed).toEqual(['gone.js?v=2', 'gone.png?v=2']);
 });
 
+test('repair presses only controls a user can reach, including SVG and below the fold', async ({ page }) => {
+  await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
+  await page.goto('http://pictures.test/');
+  await page.addScriptTag({ content: code });
+  const errors = (source: string) => page.evaluate(async (source) => {
+    const { bundlePage, checkPage } = (window as unknown as { preview: typeof import('../src/preview/bundle') & typeof import('../src/preview/frame') }).preview;
+    const { html } = await bundlePage('index.html', {
+      files: [{ path: 'index.html', size: source.length }], read: async () => new TextEncoder().encode(source),
+    });
+    return (await checkPage(html, { width: 440, height: 240, press: true })).errors;
+  }, source);
+  expect(await errors(`
+    <button style="visibility:hidden" onclick="hiddenClick()">Hidden</button>
+    <div style="visibility:hidden"><button onclick="hiddenParent()">Inherited</button></div>
+    <button style="pointer-events:none" onclick="noPointer()">Blocked</button>
+    <span style="opacity:0"><button onclick="transparent()">Transparent</button></span>
+    <div inert><button onclick="inertClick()">Inert</button></div>
+    <button disabled onclick="disabledClick()">Disabled</button>
+    <div role="button" aria-disabled="true" onclick="disabledRole()">Off</div>
+    <div style="position:relative"><button onclick="covered()">Covered</button><div style="position:absolute;inset:0"></div></div>
+    <div style="height:18px;overflow:hidden"><div style="height:500px"></div><button onclick="clipped()">Clipped</button></div>
+    <svg role="button" aria-label="Cart" width="20" height="20" onclick="cart()"></svg>
+    <div style="height:500px"></div><button onclick="buy()"><span>Buy</span></button>
+  `)).toEqual([
+    expect.stringContaining('After a click on “Cart”: ReferenceError: cart is not defined'),
+    expect.stringContaining('After a click on “Buy”: ReferenceError: buy is not defined'),
+  ]);
+  expect(await errors(`<button onclick="behind()">Behind</button>
+    <dialog><button onclick="confirmOrder()">Order</button></dialog><script>document.querySelector('dialog').showModal()</script>
+  `)).toEqual([expect.stringContaining('After a click on “Order”: ReferenceError: confirmOrder is not defined')]);
+});
+
 test('a page that is looked at is gone as soon as nobody may look any more', async ({ page }) => {
   await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
   await page.goto('http://pictures.test/');

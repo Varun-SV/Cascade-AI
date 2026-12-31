@@ -136,6 +136,16 @@ describe('the pages a run may have changed', () => {
     expect(read).not.toHaveBeenCalledWith('shop/unrelated.js');
   });
 
+  it('leaves existing pages alone when analysis saves unrelated data or a chart', async () => {
+    const site = {
+      'index.html': '<script src="app.js">', 'app.js': 'fetch("items.json")',
+      'old.html': '', 'items.json': '', 'report.json': '', 'plot.svg': '',
+    };
+    expect((await list(site, ['report.json', 'plot.svg'])).pages).toEqual([]);
+    expect((await list(site, ['items.json'])).pages).toEqual(['index.html']);
+    expect((await list({ 'old.html': '', 'report.json': '' }, ['report.json'])).pages).toEqual([]);
+  });
+
   it('leaves an unrelated index alone and bounds dependency reads', async () => {
     const site = {
       'index.html': '<script src="loop.js"></script><script src="big.js">', 'loop.js': 'import "./loop.js"; import "./.private.js"',
@@ -230,5 +240,92 @@ describe('the server\'s _snapshot call', () => {
     expect(a.ok).toBe(true);
     expect(JSON.parse(a.output)).toMatchObject({ mime: 'image/png', width: 40, height: 30 });
     expect(results.find((f) => f.id === 'b')).toMatchObject({ ok: false, error: 'No such file in the sandbox: gone.png' });
+  });
+});
+
+describe('web files changed by a script in this run', () => {
+  const encode = (s: string) => new TextEncoder().encode(s);
+  function setup(site: Record<string, string>, over: Partial<BrowserSandbox> = {}) {
+    const { socket, fire, frames } = fakeSocket();
+    const sandbox = fakeSandbox({
+      files: async () => Object.entries(site).map(([path, text]) => ({ path, size: encode(text).length })),
+      read: vi.fn(async (path: string) => encode(site[path]!)),
+      call: async (_tool, input) => {
+        Object.assign(site, input['writes']);
+        if (typeof input['remove'] === 'string') delete site[input['remove']];
+        return input['fail'] ? { ok: false, error: 'failed' } : { ok: true, output: 'ok' };
+      },
+      ...over,
+    });
+    attachSandboxBridge(socket, () => sandbox);
+    const open = (key: string) => fire('sandbox:open', { key, runtime: 'python' });
+    open('one');
+    let n = 0;
+    const start = (tool: string, input: object = {}, key = 'one') => {
+      const id = String(++n);
+      fire('sandbox:frame', { key, frame: JSON.stringify({ v: 1, t: 'call', id, tool, input }) });
+      return { id, result: () => frames().find((m) => m.id === id) };
+    };
+    const call = (...args: Parameters<typeof start>) => vi.waitUntil(start(...args).result, { interval: 1 });
+    const changes = async (key = 'one') => JSON.parse((await call('_pages', { scriptChanges: true }, key)).output);
+    return { sandbox, open, call, start, changes, fire };
+  }
+
+  it('reports nothing for ordinary analysis and git status in an existing broken site', async () => {
+    const { call, changes } = setup({ 'index.html': '<script src="missing.js">', 'app.js': 'oops(' });
+    await call('run_code', { code: 'print(2 + 2)', writes: { 'report.txt': '4' } });
+    await call('shell', { command: 'git status' });
+    expect(await changes()).toEqual({ changed: [] });
+    expect(JSON.parse((await call('_pages', { touched: ['index.html'] })).output)).toEqual(['index.html']);
+  });
+
+  it('tracks new files, size changes and same-size edits across commands, excluding deletes, packages and attachments', async () => {
+    const { call, changes } = setup({ 'site/app.js': 'old', 'theme.css': 'a{}', 'gone.html': '' });
+    await call('run_code', { writes: { 'site/app.js': 'new', 'index.html': 'hi', '.cache/test.js': '', 'node_modules/a/index.html': '' } });
+    await call('shell', { writes: { 'theme.css': 'body{}', 'attached/file.json': '{}', 'site/.secret.js': '', 'data.json': '{}', 'img.svg': '<svg/>' }, remove: 'gone.html' });
+    expect((await changes()).changed.sort()).toEqual(['data.json', 'img.svg', 'index.html', 'site/app.js', 'theme.css']);
+  });
+
+  it('keeps calls ordered under concurrent keys on the same sandbox and leaves direct writes to their own tracking', async () => {
+    const { call, changes, open } = setup({});
+    open('two');
+    await Promise.all([
+      call('shell', { writes: { 'one.js': 'a' } }),
+      call('file_write', { writes: { 'direct.html': 'b' } }),
+      call('run_code', { writes: { 'two.js': 'c' } }, 'two'),
+    ]);
+    expect(await changes()).toEqual({ changed: ['one.js'] });
+    expect(await changes('two')).toEqual({ changed: ['two.js'] });
+  });
+
+  it('keeps large files out of the digest reads and drops reverted edits and temporary files', async () => {
+    const { sandbox, call, changes } = setup({ 'large.js': ' '.repeat(300_000), 'app.js': 'old' });
+    await call('shell', { writes: { 'large.js': ' '.repeat(300_001), 'app.js': 'new', 'temp.html': 'tmp' } });
+    await call('shell', { writes: { 'app.js': 'old' }, remove: 'temp.html' });
+    expect(await changes()).toEqual({ changed: ['large.js'] });
+    expect(sandbox.read).not.toHaveBeenCalledWith('large.js');
+  });
+
+  it('does not guess from a failed listing, a failed read or an unsuccessful command', async () => {
+    const listing = setup({}, { files: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue([{ path: 'old.html', size: 4 }]) });
+    expect((await listing.call('shell')).ok).toBe(true);
+    expect(await listing.changes()).toEqual({ changed: [] });
+    const failed = setup({ 'x.js': 'old' }, { read: vi.fn().mockRejectedValueOnce(new Error('missing')).mockResolvedValue(encode('new')) });
+    await failed.call('shell', { writes: { 'x.js': 'new' } });
+    await failed.call('run_code', { fail: true, writes: { 'oops.html': 'bad' } });
+    expect(await failed.changes()).toEqual({ changed: [] });
+  });
+
+  it('drops its evidence on a reset, a close or cancellation during a command', async () => {
+    const { sandbox, call, changes, fire, open, start } = setup({});
+    await call('shell', { writes: { 'page.htm': 'hello' } });
+    Object.assign(sandbox, { life: 1 });
+    expect(await changes()).toEqual({ changed: [] });
+    fire('sandbox:close', { key: 'one' });
+    open('one');
+    const cancelled = start('shell', { writes: { 'gone.js': 'x' } });
+    fire('sandbox:frame', { key: 'one', frame: JSON.stringify({ v: 1, t: 'cancel', id: cancelled.id }) });
+    expect(await changes()).toEqual({ changed: [] });
+    expect(cancelled.result()).toBeUndefined();
   });
 });

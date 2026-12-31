@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { withChanges } from '../steering/changes.js';
 import { start } from '../test-support/engine.js';
+import { BaseTool } from '../../tools/base.js';
 import { remoteWorkspaceMedia } from '../../workspace/remote-media.js';
 import { leftNote, mendSubtask, pageFaults, sameFaults, touchesPages, type WebPages } from './page-mend.js';
 
@@ -68,6 +69,55 @@ const siteRun = (repairScript = false) => start('T3', {
 const run = { prompt: 'Save a menu as index.html.', approvalCallback: async () => ({ approved: true, always: true }) };
 
 describe('checking the pages before handing them over', () => {
+  it.each(['read-only', 'tracking unsupported', 'page written', 'mixed writes'])('only repairs affected pages after remote Python (%s)', async (mode) => {
+    const mixed = mode === 'mixed writes';
+    const changed = mixed || mode === 'page written';
+    const page = mixed ? 'contact.html' : 'index.html';
+    const code = changed ? `open("${page}", "w").write("<script>showMenu()</script>")` : 'print(sum([2, 3]))';
+    const fault = 'showMenu is not defined';
+    const python = vi.fn(async () => changed ? `Wrote ${page}` : '5');
+    const write = vi.fn(async (input: Record<string, unknown>) => `Saved ${input.path}`);
+    const fixed = () => write.mock.calls.some(([input]) => input.path === page);
+    const { cascade, of } = await start('T3', {
+      work: (a) => {
+        if (mixed && a.nth === 1) return { toolCalls: [{ id: 'index', name: 'file_write', input: { path: 'index.html', content: '<p>Home</p>' } }] };
+        if (a.nth === (mixed ? 2 : 1)) return { toolCalls: [{ id: 'python', name: 'run_code', input: { language: 'python', code } }] };
+        if (a.all.includes(fault) && !fixed()) {
+          return { toolCalls: [{ id: 'repair', name: 'file_write', input: { path: page, content: '<p>Menu</p>' } }] };
+        }
+        return changed ? 'Created the menu.' : 'The sum is 5.';
+      },
+    }, { hold: true });
+    for (const [name, execute] of [['run_code', python], ['file_write', write]] as const) {
+      cascade.getToolRegistry().register(new class extends BaseTool {
+        readonly name = name;
+        readonly description = name;
+        readonly inputSchema = { type: 'object' };
+        override readonly remote = true;
+        execute = execute;
+      }());
+    }
+    // The workspace contains a broken page even when the user only asked for a sum.
+    const list = vi.fn(async (touched: readonly string[]) => touched.length ? [...touched] : ['index.html', 'unrelated.html']);
+    const check = vi.fn(async (path: string) => path === page && !fixed() ? [fault] : []);
+    cascade.setRemoteWorkspaceMedia({ pages: {
+      ...(mode === 'tracking unsupported' ? {} : { scriptChanges: async () => changed ? [page] : [] }),
+      list, check,
+    } });
+    const prompt = mixed ? 'Write index.html and create contact.html with Python.' : changed ? 'Create index.html with Python.' : 'Use Python to add 2 and 3.';
+    await cascade.run({ ...run, prompt });
+    expect(python).toHaveBeenCalledTimes(1);
+    if (changed) {
+      expect(new Set(list.mock.calls[0]?.[0])).toEqual(new Set(mixed ? ['index.html', 'contact.html'] : ['index.html']));
+      expect(check.mock.calls.map(([path]) => path)).not.toContain('unrelated.html');
+      expect(fixed()).toBe(true);
+    } else {
+      expect(write).not.toHaveBeenCalled();
+      expect(of('work', (a) => a.all.includes(fault))).toHaveLength(0);
+      expect(list).not.toHaveBeenCalled();
+    }
+  });
+
   it.each(['_pages', '_snapshot', 'missing faults'])('reports an unverified repair when the recheck fails (%s)', async (failure) => {
     const { cascade } = await siteRun();
     let attempts = 0;

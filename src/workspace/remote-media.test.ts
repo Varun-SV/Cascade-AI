@@ -79,6 +79,17 @@ describe('remoteWorkspaceMedia: the reader', () => {
 });
 
 describe('remoteWorkspaceMedia: the pages a run changed', () => {
+  it('accepts only confirmed relative paths from a script change report', async () => {
+    const { remote, calls } = workspace(() => JSON.stringify({ changed: ['index.html', '../site.html', '/private.html', 3, 'contact.html'] }));
+    expect(await remoteWorkspaceMedia(remote).pages.scriptChanges?.()).toEqual(['index.html', 'contact.html']);
+    expect(calls).toEqual([{ tool: '_pages', input: { scriptChanges: true } }]);
+  });
+
+  it('never treats an older browser’s page listing as script changes', async () => {
+    const { remote } = workspace(() => JSON.stringify(['old.html']));
+    expect(await remoteWorkspaceMedia(remote).pages.scriptChanges?.()).toEqual([]);
+  });
+
   it('asks the browser for the affected pages before applying the limit on checks', async () => {
     const old = Array.from({ length: 8 }, (_, n) => `${n}.html`);
     const { remote, calls } = workspace((tool, input) => tool === '_pages'

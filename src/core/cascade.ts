@@ -3004,17 +3004,28 @@ ${prompt}`
     // Only what is left is told: that it took a second try is of no use to the user.
     const mendPages = async (answer: string): Promise<string> => {
       const pages = this.webPages;
-      const changedFiles = () => Object.values(workTouched(this.router, this.toolRegistry)).flat();
-      let touched = changedFiles();
-      if (!pages || !touchesPages(touched, (this.router.peekRunMemory?.()?.scriptElsewhere?.() ?? 0) > 0)) return answer;
-      const allPages = !touchesPages(touched, false);
+      if (!pages) return answer;
       const unverified = new Set<string>();
-      const check = () => pageFaults(pages, touched, options.signal, unverified).catch((err: unknown) => {
+      const inspect = async () => {
+        const touched = Object.values(workTouched(this.router, this.toolRegistry)).flat();
+        const script = (this.router.peekRunMemory?.()?.scriptElsewhere?.() ?? 0) > 0;
+        if (!touchesPages(touched, script)) return [];
+        steering?.beginPageCheck();
+        // Running code is reason to ask what changed. A read-only script must never
+        // send a pre-existing page to a repair worker, even on an older browser.
+        if (script && pages.scriptChanges) {
+          const generated = await pages.scriptChanges(options.signal).catch(() => []);
+          options.signal?.throwIfAborted();
+          touched.push(...generated);
+        }
+        if (!touchesPages(touched, false)) return [];
+        return pageFaults(pages, [...new Set(touched)], options.signal, unverified);
+      };
+      const check = () => inspect().catch((err: unknown) => {
         options.signal?.throwIfAborted();
         this.emit('log', { level: 'warn', message: `The web pages could not be opened: ${err instanceof Error ? err.message : String(err)}`, timestamp: new Date().toISOString() });
         return [];
       });
-      steering?.beginPageCheck();
       let faults = await check();
       let attempted = false;
       let unchanged = false;
@@ -3031,11 +3042,9 @@ ${prompt}`
         const result = await mend.execute({ ...mendSubtask(faults, rootPrompt, round, unchanged), parentT2: 'root', askedFor: '' }, taskId, options.signal);
         attempted = true;
         for (const file of result.wrote ?? []) wrote.add(file);
-        steering?.beginPageCheck();
         const before = faults;
         for (const { page } of before) unverified.add(page);
-        // A repair may change a shared script. Keep checking all pages for a script-only run.
-        if (!allPages) touched = changedFiles();
+        // A repair may itself change shared scripts or generate more pages.
         faults = await check();
         unchanged = sameFaults(before, faults);
       }

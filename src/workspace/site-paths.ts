@@ -44,8 +44,8 @@ export function pageReferences(page: string, text: string, files: { has(path: st
 /** A sandbox may have a slow serial port. Share the scan limit between pages and their dependencies. */
 export const MOST_SITE_READS = 60;
 
-/** Include direct users first. For a file named by no page, keep checking the nearest index.
- * When a different page names it, check that index only if its scripts or styles lead to the file. */
+/** Include direct users first. For scripts and styles named by no page, keep checking
+ * the nearest index. Data or images may be unrelated work and need a reference. */
 export async function includeAssetPages(
   selected: Set<string>, assets: readonly string[], pages: readonly string[],
   refs: ReadonlyMap<string, Set<string>>, sizes: ReadonlyMap<string, number>,
@@ -62,7 +62,7 @@ export async function includeAssetPages(
       dir.pop();
       const index = ['index.html', 'index.htm'].map((p) => [...dir, p].join('/')).find((p) => pages.includes(p));
       if (!index) continue;
-      if (indirect.has(asset)) selected.add(index);
+      if (indirect.has(asset) && /\.(?:css|m?js)$/i.test(asset)) selected.add(index);
       else indexes.add(index);
       break;
     }

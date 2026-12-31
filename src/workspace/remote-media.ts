@@ -12,7 +12,7 @@ import type { MediaMirror } from '../tools/generate-media.js';
 import { loadSharp, type StoredImage, type WorkspaceImageReader } from '../media/report-images.js';
 import type { WebPages } from '../core/tiers/page-mend.js';
 import type { RemoteWorkspace } from './remote.js';
-import { MAX_INPUT_BYTES } from './protocol.js';
+import { MAX_INPUT_BYTES, readChanged } from './protocol.js';
 
 /** The most base64 a copy sends in one file_write, leaving room for the rest of the call. */
 const MAX_COPY_BASE64 = MAX_INPUT_BYTES - 64 * 1024;
@@ -92,6 +92,11 @@ export function remoteWorkspaceMedia(remote: Pick<RemoteWorkspace, 'request'>): 
     return value;
   };
   const pages: WebPages = {
+    // Older tabs return an array of all existing pages. Only a change report is evidence.
+    scriptChanges: async (signal) => {
+      const report = JSON.parse(await remote.request('_pages', { scriptChanges: true }, signal)) as { changed?: unknown } | null;
+      return readChanged(report?.changed);
+    },
     // The tab knows which pages use a changed file, and which pages a script may have created.
     list: async (touched, signal) => strings(JSON.parse(await remote.request('_pages', { touched }, signal))),
     check: async (path, signal) => strings((JSON.parse(await remote.request('_snapshot', { path, press: true }, signal)) as { faults?: unknown }).faults),
