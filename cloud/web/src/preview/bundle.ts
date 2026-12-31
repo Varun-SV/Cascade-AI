@@ -55,7 +55,10 @@ export interface SiteSource {
   /** Former locations for missing-file reports. Never used to read files. */
   former?: ReadonlySet<string>;
   read(path: string): Promise<Uint8Array>;
-  /** What the user gave (sandbox.ts). Without it, only what lies where such files are put is known as theirs. */
+  /**
+   * What the user gave (sandbox.ts). Without it nobody can say, as in a folder of theirs: then every picture and all
+   * data in the page count as their own, and only its HTML, styles and scripts do not.
+   */
   given?(): Promise<ReadonlyMap<string, string>>;
   /** Throws once the files are no longer those that were listed. Then nothing more is read: that could start a sandbox anew that is over. */
   check?(): void;
@@ -896,10 +899,11 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const own = new Set<string>();
   const theirs = new Set<string>();
   for (const path of inIt) {
-    if (!gave.size && !isGiven(path)) continue;
+    const unknown = !source.given && !/\.(html?|css|m?js)$/i.test(path);
+    if (!gave.size && !isGiven(path) && !unknown) continue;
     const mark = await digest(await cache.get(path)!);
     const from = gave.get(mark);
-    if (from === undefined && !isGiven(path)) continue;
+    if (from === undefined && !isGiven(path) && !unknown) continue;
     own.add(mark);
     theirs.add(from ?? path);
   }

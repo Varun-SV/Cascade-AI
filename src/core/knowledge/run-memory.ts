@@ -557,6 +557,8 @@ export class RunMemory {
   private commandsOpen = 0;
   /** Those of them that went while such a command ran. */
   private readonly took = new Set<string>();
+  /** Confirmed file_delete removals for page checks, separate from the run's command report. */
+  private readonly deleted = new Set<string>();
   private readonly wrote = new Set<string>();
   /** When commands ran that can write files. */
   private readonly commandSpans: Array<{ from: number; to: number }> = [];
@@ -980,8 +982,23 @@ export class RunMemory {
 
   /** The files that were there before the run, and that its commands took away, by their path in the project. */
   tookAway(): string[] {
+    return this.stillMissing(this.took);
+  }
+
+  /** A local file_delete succeeded. Exclude scratch files made by a worker or by a command. */
+  noteFileDeleted(abs: string): void {
+    if (this.authors.get(abs)?.createdBy || (this.there && !this.there.has(abs))) return;
+    this.deleted.add(abs);
+  }
+
+  /** Local removals that can have broken a page, including those made by commands. */
+  removedFiles(): string[] {
+    return this.stillMissing(new Set([...this.took, ...this.deleted]));
+  }
+
+  private stillMissing(files: Set<string>): string[] {
     const rules = this.privacy();
-    return [...this.took]
+    return [...files]
       .filter((abs) => !fs.existsSync(abs) && !(rules?.hasPolicies() && rules.coversFile(abs, this.root)))
       .map((abs) => path.relative(this.root, abs).split(path.sep).join('/'));
   }

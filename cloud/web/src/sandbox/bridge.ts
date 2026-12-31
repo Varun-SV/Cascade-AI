@@ -25,13 +25,13 @@ interface FrameMsg { key: string; frame: string }
 const KEY = /^[A-Za-z0-9_:-]{1,80}$/;
 
 /** Pick affected pages before either the reply or the number of repairs is capped. */
-async function changedPages(sandbox: BrowserSandbox, touched: unknown, closed: () => boolean): Promise<string[]> {
+export async function changedPages(sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'life'>, touched: unknown, closed: () => boolean, requireReference = false): Promise<string[]> {
   const { life } = sandbox;
   const files = await sandbox.files();
   const pages = sitePages(files);
   const names = Array.isArray(touched) ? touched.filter((p): p is string => typeof p === 'string' && /\.(html?|css|m?js|json|svg)$/i.test(p)) : [];
   // A general listing is still available. The repair check always supplies web paths.
-  if (!names.length) return pages;
+  if (!names.length) return requireReference ? [] : pages;
   const changed = new Set(names.flatMap((p) => normalizeSandboxPath(p) ?? []));
   const selected = new Set([...changed].filter((p) => pages.includes(p)));
   const assets = [...changed].filter((p) => !/\.html?$/i.test(p));
@@ -54,7 +54,7 @@ async function changedPages(sandbox: BrowserSandbox, touched: unknown, closed: (
     const bytes = await read(page);
     refs.set(page, bytes ? pageReferences(page, new TextDecoder().decode(bytes), locations) : new Set());
   }
-  await includeAssetPages(selected, assets, pages, refs, sizes, read, remaining);
+  await includeAssetPages(selected, assets, pages, refs, sizes, read, remaining, requireReference);
   if (!active()) return [];
   return [...selected];
 }

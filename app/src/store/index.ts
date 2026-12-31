@@ -5,6 +5,7 @@ import { saidReducer, tookIn, withLatest, type SaidAction, type SaidState } from
 import { useDispatch, useSelector } from 'react-redux';
 import type { Beside, Crew } from '../lib/run-facts.js';
 import type { FileChange } from '../lib/changes.js';
+import { sameFolder } from '../lib/projects.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 export type ViewMode = 'onboarding' | 'chat' | 'code' | 'browser' | 'insights';
@@ -131,6 +132,8 @@ export interface AppState {
   besideTab: 'agents' | 'changes';
   /** What the runs of the chat on screen did to the files, and which of them is looked at. */
   changes: { sessionId: string; folder: string; files: FileChange[] } | null;
+  /** Each update is a new object even when the same page changed again. */
+  liveSite: { sessionId: string; folder: string; page?: string; assets?: string[] } | null;
   changesFile: string | null;
   /** A file to be opened in the editor, once that is there. */
   codeFile: string | null;
@@ -314,6 +317,7 @@ const initialState: AppState = {
   beside: 'auto',
   besideTab: 'agents',
   changes: null,
+  liveSite: null,
   changesFile: null,
   codeFile: null,
   crews: {},
@@ -441,6 +445,11 @@ const appSlice = createSlice({
     },
     changesCame(state, action: PayloadAction<NonNullable<AppState['changes']>>) {
       state.changes = action.payload;
+      if (!state.runActive && state.liveSite?.sessionId === action.payload.sessionId) state.liveSite = null;
+    },
+    siteChanged(state, action: PayloadAction<NonNullable<AppState['liveSite']>>) {
+      const site = action.payload;
+      if (state.runSessionId === site.sessionId && sameFolder(site.folder, state.workspacePath)) state.liveSite = site;
     },
     pickChange(state, action: PayloadAction<string | null>) {
       state.changesFile = action.payload;
@@ -483,6 +492,7 @@ const appSlice = createSlice({
     // ended by the GLOBAL session:complete/session:error handlers in App.tsx.
     runStarted(state, action: PayloadAction<{ sessionId: string }>) {
       const { sessionId } = action.payload;
+      state.liveSite = null;
       const last = state.crews[sessionId]?.ids ?? state.agents.filter((a) => a.sessionId === sessionId);
       state.crews[sessionId] = { ids: [], before: last.length };
       delete state.finished[sessionId];
@@ -562,6 +572,7 @@ const appSlice = createSlice({
       }
     },
     setWorkspacePath(state, action: PayloadAction<string>) {
+      if (!sameFolder(state.workspacePath, action.payload)) state.liveSite = null;
       state.workspacePath = action.payload;
     },
     toggleTerminal(state) {
@@ -705,7 +716,7 @@ export const {
   setOnboardingDone,
   setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, setShowWhyPanel,
   appendCommsEvent, clearCommsEvents, setBottomTab, openBottomTab,
-  setShowPalette, setBesideTab, changesCame, pickChange, openInCode, openedInCode, setShowContinue,
+  setShowPalette, setBesideTab, changesCame, siteChanged, pickChange, openInCode, openedInCode, setShowContinue,
 } = appSlice.actions;
 
 // ─── Store ────────────────────────────────────────────────────────────────────

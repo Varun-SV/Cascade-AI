@@ -17,10 +17,14 @@ import { boundOriginalRequest } from './original-request.js';
 export interface WebPages {
   /** Files the browser sandbox confirms a script changed or a direct delete removed in this run. */
   scriptChanges?(signal?: AbortSignal): Promise<string[]>;
-  /** Those the run may have made or changed, by the files it touched. */
-  list(touched: readonly string[], signal?: AbortSignal): Promise<string[]>;
-  /** What went wrong in one. [] when nothing did, or when nobody can say. */
-  check(page: string, signal?: AbortSignal): Promise<string[]>;
+  /** Find changed pages among the files the run may read. */
+  list(touched: readonly string[], signal?: AbortSignal, mayRead?: (absPath: string) => boolean): Promise<string[]>;
+  /**
+   * What went wrong in one. [] when nothing did, or when nobody can say. `mayRead`: the files the page
+   * may have, by their real path: what no worker may read could else come out in an error's words.
+   * The touched paths can include a dependency's former location, for resolving a missing reference.
+   */
+  check(page: string, signal?: AbortSignal, mayRead?: (absPath: string) => boolean, touched?: readonly string[]): Promise<string[]>;
 }
 
 export interface PageFaults { page: string; faults: string[] }
@@ -35,16 +39,16 @@ const WEB = /\.(html?|css|m?js|json|svg)$/i;
 export const touchesPages = (touched: readonly string[], pendingReport: boolean): boolean => pendingReport || touched.some((f) => WEB.test(f));
 
 /** A page that cannot be opened is no new fault, but stays unverified if it failed before. */
-export async function pageFaults(pages: WebPages, touched: readonly string[], signal?: AbortSignal, unverified = new Set<string>()): Promise<PageFaults[]> {
+export async function pageFaults(pages: WebPages, touched: readonly string[], signal?: AbortSignal, unverified = new Set<string>(), mayRead?: (absPath: string) => boolean): Promise<PageFaults[]> {
   const out: PageFaults[] = [];
   signal?.throwIfAborted();
-  const found = await pages.list(touched, signal);
+  const found = await pages.list(touched, signal, mayRead);
   // A browser may answer cancellation with an empty list, even on the last page.
   signal?.throwIfAborted();
   // Check known failures first, even if the repair added more pages than the limit.
   const ordered = unverified.size ? [...found].sort((a, b) => Number(unverified.has(b)) - Number(unverified.has(a))) : found;
   for (const page of ordered.slice(0, MAX_PAGES)) {
-    const faults = await pages.check(page, signal).catch(() => null);
+    const faults = await pages.check(page, signal, mayRead, touched).catch(() => null);
     signal?.throwIfAborted();
     if (!faults) continue;
     unverified.delete(page);

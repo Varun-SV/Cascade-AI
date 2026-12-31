@@ -1136,6 +1136,26 @@ describe('the files a run made', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('keeps local file deletions for page checks apart from command reports, omitting restored, private and scratch files', () => {
+    const at = (file: string) => path.join(root, file);
+    const mem = new RunMemory(root, undefined, () => true, () => ({ hasPolicies: () => true, coversFile: (abs: string) => abs.endsWith('private.js') }) as never);
+    put('site/app.js'); put('private.js'); put('site/theme.css');
+    fs.unlinkSync(at('private.js'));
+    mem.noteFileDeleted(at('private.js'));
+    const over = mem.noteCommandRan();
+    fs.unlinkSync(at('site/theme.css'));
+    put('scratch.js');
+    over();
+    for (const file of ['site/app.js', 'scratch.js']) {
+      fs.unlinkSync(at(file));
+      mem.noteFileDeleted(at(file));
+    }
+    expect(mem.removedFiles().sort()).toEqual(['site/app.js', 'site/theme.css']);
+    expect(mem.filesOfRun()).toEqual({ wrote: [], took: ['site/theme.css'] });
+    put('site/app.js'); put('site/theme.css');
+    expect(mem.removedFiles()).toEqual([]);
+  });
+
   it('are not what somebody else writes while nothing of the run runs, or while it only looks around', async () => {
     const mem = new RunMemory(root);
     const looking = mem.noteCommandRan(true);

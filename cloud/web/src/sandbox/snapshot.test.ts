@@ -87,6 +87,34 @@ describe('snapshotFile', () => {
     expect(vi.mocked(d.webPage).mock.calls[1]![1]).toEqual({ hosts: [], press: true, signal: expect.any(AbortSignal) as AbortSignal });
   });
 
+  it('identifies independent parse errors for folder checks with unavailable scripts', async () => {
+    const d = deps();
+    const syntaxErrors = ['SyntaxError: missing )'];
+    const box = sandbox({ 'index.html': new TextEncoder().encode('<script src="private.js"></script>') });
+    const view = deps({ webPage: async (html, opts) => ({ ...await d.webPage(html, opts), syntaxErrors, errors: ['ReferenceError: menu', ...syntaxErrors] }) });
+    const snap = await snapshotFile(box, { path: 'index.html', press: true, verifyMissing: true }, view);
+    expect(snap).toMatchObject({ missing: ['private.js'], syntaxErrors, faults: ['ReferenceError: menu', ...syntaxErrors] });
+  });
+
+  it('separates the snapshot context from possible downstream effects of a withheld script', async () => {
+    const box = sandbox({ 'index.html': new TextEncoder().encode('<script src="private.js"></script>') });
+    const snap = await snapshotFile(box, { path: 'index.html', verifyMissing: true }, deps());
+    expect(snap.missing).toEqual(['private.js']);
+    expect(snap.context).toContain('screen 1 of 3');
+    expect(snap.context).not.toMatch(/private\.js|ReferenceError|no errors/);
+    expect(snap.notes).toContain('ReferenceError: x');
+  });
+
+  it('sends missing paths separately for a folder to check against its read policy', async () => {
+    const input = { path: 'index.html', press: true, verifyMissing: true };
+    const box = sandbox({ 'index.html': new TextEncoder().encode('<link rel="stylesheet" href="private.css"><img src="gone.png">') });
+    const snap = await snapshotFile(box, input, deps());
+    expect(box.read.mock.calls).toEqual([['index.html']]);
+    expect(snap).toMatchObject({ missing: ['private.css', 'gone.png'], faults: ['ReferenceError: x'] });
+    const unbuilt = sandbox({ 'index.html': new TextEncoder().encode('<p>{{ data }}</p><img src="gone.png">') });
+    expect(await snapshotFile(unbuilt, input, deps())).toMatchObject({ missing: [], faults: [] });
+  });
+
   it('reports local resources that first fail on a click, once and only when absent', async () => {
     const d = deps();
     const check = d.webPage;
@@ -98,6 +126,10 @@ describe('snapshotFile', () => {
       'site/index.html': new TextEncoder().encode('<img src="no.png">'), 'site/bad.png': bytes(PNG),
     }), { path: 'site/index.html', press: true }, d);
     expect(snap.faults).toEqual(['It uses site/no.png, which is not there.', 'It uses site/late file.js, which is not there.']);
+    const verify = await snapshotFile(sandbox({
+      'site/index.html': new TextEncoder().encode('<p>Home</p>'), 'site/bad.png': bytes(PNG),
+    }), { path: 'site/index.html', press: true, verifyMissing: true }, d);
+    expect(verify).toMatchObject({ missing: ['site/no.png', 'site/late file.js'], faults: [] });
   });
 
   it('reports a removed dependency under the nested site without reading it or shadowing a surviving copy', async () => {
@@ -114,6 +146,28 @@ describe('snapshotFile', () => {
     const nested = sandbox({ ...page, 'site/app.js': text('window.loaded = true') });
     expect((await snapshotFile(nested, { ...input, changed: ['app.js'] }, deps())).faults).toEqual(['ReferenceError: x']);
     expect(nested.read.mock.calls).toEqual([['site/about.html'], ['site/app.js']]);
+  });
+
+  it.each([true, false])('checks for local-only processing after the last bundle read (already offline: %s)', async (initial) => {
+    const text = (v: string) => new TextEncoder().encode(v);
+    const files = sandbox({ 'index.html': text('<script src="local.js"></script>'), 'local.js': text('window.menu = 1') });
+    let local = initial;
+    const box = {
+      ...files,
+      read: async (path: string) => {
+        if (path === 'local.js') local = true;
+        return files.read(path);
+      },
+      offline: vi.fn(async () => local),
+    };
+    allowHosts(box, ['approved.test'], []);
+    const d = deps();
+    await snapshotFile(box, { path: 'index.html' }, d);
+    expect(files.read).toHaveBeenCalledWith('local.js');
+    const opts = vi.mocked(d.webPage).mock.calls[0]![1];
+    expect(opts.hosts).toEqual([]);
+    expect(opts.press).toBeUndefined();
+    expect(box.offline).toHaveBeenCalledOnce();
   });
 
   it('opens each page with the hosts that the user allowed for what is in it, and is the same still', async () => {

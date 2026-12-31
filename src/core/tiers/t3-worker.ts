@@ -2169,6 +2169,13 @@ export class T3Worker extends BaseTier implements Steerable {
     const watched = !commandOver && this.isSecondLook() && !callReadsOnly(tc.name, tc.input) ? board?.watchKnown?.(true) : undefined;
     const writes = touches?.writes ?? [];
     const before = new Map(writes.map((p) => [p, fileStamp(p)] as const));
+    let deleting: string | undefined;
+    if (board && !this.localOnlyMatch && tc.name === 'file_delete' && typeof tc.input['path'] === 'string') {
+      try {
+        const file = resolveInWorkspace(this.artifactRoot(), tc.input['path']);
+        if (isPlainFile(file)) deleting = file;
+      } catch { /* the tool reports invalid paths */ }
+    }
 
     this.emit('tool:call', { id: tc.id, tierId: this.id, toolName: this.shownToolName(tc.name), input: this.localOnlyMatch ? {} : tc.input });
     const toolStartMs = Date.now();
@@ -2312,6 +2319,7 @@ export class T3Worker extends BaseTier implements Steerable {
         if (!runsCommand && this.inProject(p)) this.didWrite(this.inProject(p));
       }
       if (this.workThere) for (const file of this.wrote) if (!file.startsWith('.cascade/') && !this.workThere.includes(file) && this.isThere(file)) this.added.add(file);
+      if (deleting && wentWell && !this.localOnlyMatch && !existsSync(deleting)) board?.noteFileDeleted?.(deleting);
       for (const p of touches?.deletes ?? []) if (!existsSync(p)) board?.noteRemoved(p);
       // Judged now, not before the call: a read during it can make this subtask
       // local-only, and then what it got stays here.

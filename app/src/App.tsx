@@ -18,7 +18,7 @@ import { OnboardingView } from './views/OnboardingView.js';
 import {
   useAppDispatch, useAppSelector,
   setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, upsertAgent, answerGrew, answerReplaced, runShown, runFinished, runStopped, runUnrecorded,
-  setSessions, removeSession, setOnboardingDone,
+  setSessions, removeSession, setOnboardingDone, siteChanged,
   enqueueApproval, clearQuestions, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
   setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, appendCommsEvent,
   type AgentNode, type RuntimeSession, type PendingPlan, type PendingEscalation, type WhyReport,
@@ -44,6 +44,7 @@ import { useThemeSync } from './theme/useTheme.js';
 import { runOver, runWasOver, type RunEnd } from './utils/sessionLoad.js';
 import { goesNow } from './lib/goes-now.js';
 import { servePlaces } from './lib/places.js';
+import { serveLooks } from './lib/site.js';
 import { cloudBridge, cloudMirror, migrateSyncOptOut, mirrorAndConfirm, storedSyncOptOut, type AccountedRun } from './lib/cloud-mirror.js';
 
 /** A message on a cloud conversation's active path (with branching data). */
@@ -369,12 +370,13 @@ export function App() {
   useEffect(() => {
     if (!backendPort) return;
     const socket = io(`http://localhost:${backendPort}`, {
-      auth: { token: authToken },
+      auth: { token: authToken, siteLook: true },
       transports: ['websocket'],
       parser,
     });
     socketRef.current = socket;
     const leavePlaces = servePlaces(socket);
+    const leaveLooks = serveLooks(socket);
 
     // Populate the session list immediately on connect (and whenever the
     // backend signals a refresh) — the server only broadcasts full sessions
@@ -426,6 +428,7 @@ export function App() {
       blockedBy: data.blockedBy,
     });
     socket.on('tier:status', (data: TierStatus) => { if (isSomeone(data)) dispatch(upsertAgent(nodeOf(data))); });
+    socket.on('site:changed', (data: Parameters<typeof siteChanged>[0]) => { dispatch(siteChanged(data)); });
 
     // The session just opened has a run going on: what it has done so far, and what was said to it.
     socket.on('run:progress', (data: { sessionId?: string; agents?: TierStatus[]; thinking?: Array<{ tierId: string; call: number; text: string }>; text?: string; steered?: Said[] }) => {
@@ -618,7 +621,7 @@ export function App() {
       }));
     });
 
-    return () => { leavePlaces(); socket.disconnect(); };
+    return () => { leavePlaces(); leaveLooks(); socket.disconnect(); };
   }, [backendPort, authToken, dispatch]);
 
   // What the user said to go next goes by itself once its run is over, whichever view is open.

@@ -59,11 +59,12 @@ export function pageReferences(page: string, text: string, files: { has(path: st
 export const MOST_SITE_READS = 60;
 
 /** Include direct users first. For scripts and styles named by no page, keep checking
- * the nearest index. Data or images may be unrelated work and need a reference. */
+ * the nearest index. A preview card needs a reference even for these, so it doesn't
+ * show an unrelated site. Data and images always need a reference. */
 export async function includeAssetPages(
   selected: Set<string>, assets: readonly string[], pages: readonly string[],
   refs: ReadonlyMap<string, Set<string>>, sizes: ReadonlyMap<string, number>,
-  read: (path: string) => Promise<Uint8Array | null>, remaining = 2 * 1024 * 1024,
+  read: (path: string) => Promise<Uint8Array | null>, remaining = 2 * 1024 * 1024, requireReference = false,
 ): Promise<void> {
   const changed = new Set(assets);
   const locations = { has: (path: string) => sizes.has(path) || changed.has(path) };
@@ -95,6 +96,7 @@ export async function includeAssetPages(
       for (const file of links) pending.add(file);
     }
   }
+  if (requireReference) return;
   for (const asset of unmatched) {
     if (!sizes.has(asset) || !/\.(?:css|m?js)$/i.test(asset)) continue;
     const dir = asset.split('/');

@@ -24,8 +24,13 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => { await backend?.close(); await browser?.close(); fs.rmSync(dist, { recursive: true, force: true }); });
 afterEach(async () => {
-  for (const w of opened.splice(0)) { expect(w.problems).toEqual([]); await w.context().close(); }
-  backend.forget();
+  const windows = opened.splice(0);
+  try {
+    await Promise.all(browser.contexts().map((context) => context.close()));
+  } finally {
+    backend.forget();
+  }
+  for (const w of windows) expect(w.problems).toEqual([]);
 });
 
 const box = (w: Window) => w.getByLabel('Message Cascade');
@@ -745,6 +750,327 @@ describe('the desktop window', () => {
     await w.getByText('Written here.').waitFor();
     await w.getByRole('link', { name: 'the code' }).click();
     await w.getByRole('tab', { name: 'a.ts', selected: true }).waitFor();
+  }, 40_000);
+
+  const SITE = {
+    'site/index.html': '<!doctype html><title>Bakery</title><link rel="stylesheet" href="main.css"><h1>Bakery</h1><button onclick="this.textContent = \'Sold\'">Buy</button><a href="about.html">About</a><script>localStorage.x = 1; setTimeout(() => { throw new Error("no oven"); }, 10)</script>',
+    'site/main.css': 'h1 { color: rgb(1, 2, 3) }', 'site/about.html': '<h1>About us</h1>',
+  };
+  /** What went wrong in the previewed page is its own affair, and nothing of the app's. */
+  const forgive = (w: Window, what: string) => { w.problems = w.problems.filter((p) => p !== what); };
+  const inside = (card: ReturnType<Window['getByRole']>) => card.frameLocator('iframe').frameLocator('iframe');
+
+  it('shows the affected page for asset-only changes during a run and when reopening a chat', async () => {
+    backend.hasSite({
+      'index.html': '<h1>Other site</h1>', 'shop/index.html': '<link rel="stylesheet" href="main.css"><h1>Shop</h1>',
+      'shop/main.css': 'h1 { color: red }', 'menu.html': '<h1>Menu</h1><script>fetch("menu.json")</script>',
+      'menu.json': '[]', 'report.json': '{}', 'report.js': 'const x = 1;',
+    });
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Update the shop styles');
+    const run = backend.run('fix');
+    run.assetsChanged(['shop/main.css']);
+    const card = w.getByRole('region', { name: 'Website preview' });
+    const heading = () => inside(card).locator('h1').innerText({ timeout: 5000 });
+    expect(await heading()).toBe('Shop');
+    const changed = (name: string) => [{ filePath: '/home/v/cascade/' + name, added: 1, removed: 1, parts: [] }];
+    backend.changed.set('fix', changed('menu.json'));
+    run.ends('Done');
+    await openChat(w, 'Write release notes');
+    await openChat(w);
+    expect(await heading()).toBe('Menu');
+    const reads = () => backend.wasTold('site:read').filter((m) => m.path === 'menu.html').length;
+    const before = reads();
+    backend.changed.set('docs', [...changed('report.json'), ...changed('report.js')]);
+    await openChat(w, 'Write release notes');
+    // Wait for dependency discovery to reach the last page before checking the result.
+    await expect.poll(reads, { timeout: 5_000 }).toBeGreaterThan(before);
+    expect(await card.count()).toBe(0);
+  }, 30_000);
+
+  it('reopens the page that used a deleted asset without selecting a deleted page or hidden dependency', async () => {
+    backend.hasSite({
+      'index.html': '<link rel="stylesheet" href=".private/theme.css"><script src="vendor/app.js"></script><script>fetch("attached/data.json")</script><h1>Other site</h1>',
+      'shop/index.html': '<link rel="stylesheet" href="main.css"><h1>Shop</h1>',
+    });
+    const gone = (name: string) => ({ filePath: '/home/v/cascade/' + name, added: 0, removed: 1, gone: true, parts: [] });
+    backend.changed.set('fix', ['removed.html', '.private/theme.css', 'vendor/app.js', 'attached/data.json', 'shop/main.css'].map(gone));
+    const w = await open();
+    await openChat(w);
+    const card = w.getByRole('region', { name: 'Website preview' });
+    expect(await inside(card).locator('h1').innerText({ timeout: 5000 })).toBe('Shop');
+    expect(backend.wasTold('site:read').map((m) => m.path)).not.toContain('shop/main.css');
+
+    const reads = () => backend.wasTold('site:read').filter((m) => m.path === 'shop/index.html').length;
+    const before = reads();
+    backend.changed.set('docs', ['removed.html', 'unrelated.js'].map(gone));
+    await openChat(w, 'Write release notes');
+    await expect.poll(reads, { timeout: 5000 }).toBeGreaterThan(before);
+    expect(await card.count()).toBe(0);
+  }, 30_000);
+
+  it('follows a new page and edits in a running chat without the Changes pane', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Make a page');
+    const card = w.getByRole('region', { name: 'Website preview' });
+    const run = backend.run('fix');
+    for (const word of ['Blue', 'Pink']) {
+      backend.hasSite({ 'site/index.html': '<h1>' + word + '</h1>' });
+      run.siteChanged('site/index.html');
+      await inside(card).getByRole('heading', { name: word }).waitFor();
+    }
+    await box(w).fill('Keep the photo.');
+    await card.getByRole('button', { name: 'Change a part' }).click();
+    await inside(card).locator('h1').click();
+    await expect.poll(() => box(w).inputValue()).toBe('Keep the photo.\nIn site/index.html, change this part (h1, “Pink”): ');
+    await box(w).press('Enter');
+    await expect.poll(() => backend.wasTold('session:steer')).toMatchObject([{ sessionId: 'fix', message: expect.stringContaining('Pink') }]);
+  }, 30_000);
+
+  it('follows files in a sandbox opened after the run started', async () => {
+    const w = await open({ python: true });
+    await openChat(w);
+    await w.getByRole('button', { name: 'Works in: This computer' }).click();
+    await w.getByRole('dialog', { name: 'Where it works' }).getByRole('button', { name: /^Python sandbox/ }).click();
+    await send(w, 'Make a page');
+    const call = backend.opensSandbox('fix');
+    await expect.poll(() => backend.wasTold('sandbox:frame').map((f) => JSON.parse(f['frame'] as string))).toMatchObject([{ t: 'ready' }]);
+    const card = w.getByRole('region', { name: 'Website preview' });
+    for (const word of ['Blue', 'Pink']) {
+      call('file_write', { path: 'index.html', content: '<h1>' + word + '</h1>' });
+      await inside(card).getByRole('heading', { name: word }).waitFor();
+    }
+  }, 30_000);
+
+  it('shows the website that a chat built in the folder, live, and puts a part of it or its errors into the message', async () => {
+    backend.hasSite(SITE);
+    backend.changed.set('fix', [{ filePath: '/home/v/cascade/site/index.html', added: 9, removed: 0, made: true, parts: [] }]);
+    const w = await open();
+    await openChat(w);
+    const card = w.getByRole('region', { name: 'Website preview' });
+    const heading = inside(card).locator('h1');
+    await heading.waitFor();
+    await expect.poll(() => heading.evaluate((h) => getComputedStyle(h).color)).toBe('rgb(1, 2, 3)');
+    await inside(card).getByRole('button', { name: 'Buy' }).click();
+    await inside(card).getByRole('button', { name: 'Sold' }).waitFor();
+    await card.getByRole('button', { name: 'Change a part' }).click();
+    await heading.click();
+    await expect.poll(() => box(w).inputValue()).toBe('In site/index.html, change this part (h1, “Bakery”): ');
+    await box(w).fill('');
+    await card.getByText('Something in the page went wrong').click();
+    await card.getByRole('button', { name: 'Ask to fix it' }).click();
+    await expect.poll(() => box(w).inputValue()).toContain('Error: no oven');
+    forgive(w, 'no oven');
+    // The longer message shrinks the thread. Let it finish scrolling before clicking inside its moving frame.
+    await w.waitForFunction(() => {
+      const thread = document.querySelector('.cx-thread')!;
+      return thread.scrollHeight - thread.clientHeight - thread.scrollTop <= 1;
+    });
+    await inside(card).getByRole('link', { name: 'About' }).click();
+    await card.getByTitle('Preview of site/about.html').waitFor();
+    await inside(card).getByRole('heading', { name: 'About us' }).waitFor();
+    await card.getByRole('button', { name: 'Larger' }).click();
+    await expect.poll(async () => (await card.boundingBox())?.height).toBe(900);
+    if (process.env.CAPTURE_DIR) await w.screenshot({ path: path.join(process.env.CAPTURE_DIR, 'app-site-large.png') });
+    await w.keyboard.press('Escape');
+    if (process.env.CAPTURE_DIR) { await card.scrollIntoViewIfNeeded(); await w.waitForTimeout(300); await w.screenshot({ path: path.join(process.env.CAPTURE_DIR, 'app-site.png') }); }
+    // It is this chat's: another one, which changed nothing, shows none.
+    await openChat(w, 'Write release notes');
+    expect(await card.count()).toBe(0);
+  }, 40_000);
+
+  const previewInCode = async (file: string, saved: string, draft?: string) => {
+    const w = await open();
+    const name = path.basename(file);
+    await w.evaluate(({ file, saved }) => { (window as unknown as { disk: Record<string, string> }).disk[file] = saved; }, { file, saved });
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.locator('.cx-file', { hasText: name }).click();
+    if (draft !== undefined) {
+      await w.locator('.monaco-editor').first().click();
+      await w.keyboard.press('Control+a');
+      await w.keyboard.insertText(draft);
+      await w.getByRole('tab', { name: `${name}, not saved` }).waitFor();
+    }
+    await w.getByRole('radio', { name: 'Page' }).click();
+    return w;
+  };
+
+  it('previews the active HTML edits in Code without saving them', async () => {
+    const saved = '<h1>Saved</h1>';
+    backend.hasSite({ 'site/story.html': saved, 'site/story.css': 'h1 { color: rgb(1, 2, 3) }' });
+    const w = await previewInCode('/home/v/cascade/site/story.html', saved, '<link rel="stylesheet" href="story.css"><h1>Edited here</h1>');
+    const card = w.getByRole('region', { name: 'Website preview' });
+    const heading = inside(card).locator('h1');
+    expect(await heading.innerText()).toBe('Edited here');
+    expect(await heading.evaluate((h) => getComputedStyle(h).color)).toBe('rgb(1, 2, 3)');
+    expect(backend.wasTold('site:read')).toContainEqual({ folder: '/home/v/cascade', path: 'site/story.html' });
+    expect(await w.evaluate(() => (window as unknown as { disk: Record<string, string> }).disk['/home/v/cascade/site/story.html'])).toBe(saved);
+    await card.getByRole('button', { name: 'Change a part' }).click();
+    await heading.click();
+    await expect.poll(() => box(w).inputValue()).toBe('In site/story.html, change this part (h1, “Edited here”): ');
+  }, 40_000);
+
+  it('does not show a draft from another folder differing only in case', async () => {
+    backend.hasSite({ 'story.html': '<h1>Here</h1>' });
+    const w = await previewInCode('/home/v/Cascade/story.html', '<h1>Elsewhere</h1>', '<h1>Private draft</h1>');
+    const card = w.getByRole('region', { name: 'Website preview' });
+    await card.or(w.getByRole('alert')).first().waitFor();
+    expect(await card.count()).toBe(0);
+    expect(backend.wasTold('site:read')).toEqual([]);
+  }, 40_000);
+
+  it('does not substitute the first site page when Code opens an excluded HTML file', async () => {
+    backend.hasSite({ 'index.html': '<h1>Another page</h1>' });
+    const w = await previewInCode('/home/v/cascade/vendor/example.html', '<h1>Excluded</h1>');
+    const card = w.getByRole('region', { name: 'Website preview' });
+    const warning = w.getByRole('alert').filter({ hasText: 'vendor/example.html' });
+    await card.or(warning).first().waitFor();
+    expect(await card.count()).toBe(0);
+    expect(await warning.isVisible()).toBe(true);
+    expect(backend.wasTold('site:read')).toEqual([]);
+  }, 40_000);
+
+  for (const view of ['chat', 'Code']) it(`uses the ${view} preview’s allowed host and saved state for a look in that chat and folder only`, async () => {
+    const folder = '/home/v/cascade';
+    const shop = `<h1>Cart</h1>
+      <button onclick="localStorage.item='apple'; this.textContent='Added'">Add</button>
+      <script src="https://shop.test/widget.js"></script>
+      <script>console.error('Cart item', localStorage.item || 'empty')</script>`;
+    backend.hasSite({ 'shop.html': shop });
+    if (view === 'chat') {
+      for (const id of ['fix', 'docs']) backend.changed.set(id, [{ filePath: folder + '/shop.html', added: 4, removed: 0, made: true, parts: [] }]);
+    }
+    const w = await open();
+    let requests = 0;
+    await w.route('https://shop.test/widget.js', (route) => {
+      requests++;
+      return route.fulfill({ contentType: 'application/javascript', body: 'document.querySelector("h1").textContent="Cart ready"' });
+    });
+    await openChat(w);
+    if (view === 'Code') {
+      await w.evaluate((shop) => { (window as unknown as { disk: Record<string, string> }).disk['/home/v/cascade/shop.html'] = shop; }, shop);
+      await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+      await w.getByTitle('Toggle chat panel').click();
+      await w.locator('.cx-file', { hasText: 'shop.html' }).click();
+      await w.getByRole('radio', { name: 'Page' }).click();
+    }
+    const card = w.getByRole('region', { name: 'Website preview' });
+    await card.getByRole('button', { name: 'Allow', exact: true }).click();
+    await inside(card).getByRole('heading', { name: 'Cart ready' }).waitFor();
+    await inside(card).getByRole('button', { name: 'Add' }).click();
+    await inside(card).getByRole('button', { name: 'Added' }).waitFor();
+    expect(requests).toBe(1);
+
+    const notes = async (look: string, options: { folder?: string; sessionId?: string; press?: boolean } = {}) => {
+      backend.looksAt({ look, folder, sessionId: 'fix', path: 'shop.html', ...options });
+      const reply = () => backend.wasTold('site:looked').find((m) => m.look === look);
+      await expect.poll(() => reply()?.ok, { timeout: 15_000 }).toBe(true);
+      // Folder identity is for the preview state. Only the look authorizes file access.
+      if (view === 'Code' || look === 'switched') {
+        // The visible preview can refresh at the same time as a look during a chat switch.
+        expect(backend.wasTold('site:files').filter((m) => m.look === look)).toEqual([{ look }]);
+        expect(backend.wasTold('site:read').filter((m) => m.look === look)).toEqual([{ look, path: 'shop.html' }]);
+      } else {
+        expect(backend.wasTold('site:files').at(-1)).toEqual({ look });
+        expect(backend.wasTold('site:read').at(-1)).toEqual({ look, path: 'shop.html' });
+      }
+      return (JSON.parse(reply()!.output as string) as { notes: string }).notes;
+    };
+    for (const other of [await notes('project', { folder: '/home/v/audio' }), await notes('chat', { sessionId: 'docs' })]) {
+      expect(other).toContain('Cart item empty');
+      expect(other).toContain('shop.test');
+    }
+    expect(await notes('repair', { press: true })).toContain('shop.test');
+    expect(requests).toBe(1);
+    const same = await notes('view');
+    expect(same).toContain('Cart item apple');
+    expect(same).not.toContain('shop.test');
+    expect(requests).toBe(2);
+
+    // The editor stays open on the same saved page when the chat beside it changes.
+    if (view === 'Code') {
+      const release = backend.holdChats();
+      try {
+        await Promise.all([
+          w.waitForRequest((r) => new URL(r.url()).pathname === '/api/sessions/docs'),
+          w.getByRole('combobox', { name: 'Chat' }).selectOption('docs'),
+        ]);
+        // A late look from the previous chat must already have lost access.
+        const pending = await notes('pending');
+        expect(pending).toContain('Cart item empty');
+        expect(pending).toContain('shop.test');
+      } finally { release(); }
+    } else await openChat(w, 'Write release notes');
+    await expect.poll(() => backend.wasTold('join:session')).toContainEqual({ sessionId: 'docs' });
+    await inside(card).getByRole('heading', { name: /Cart/ }).waitFor();
+    const switched = await notes('switched', { sessionId: 'docs' });
+    expect(switched).toContain('Cart item empty');
+    expect(switched).toContain('shop.test');
+    expect(requests).toBe(2);
+    await card.getByRole('button', { name: 'Allow', exact: true }).waitFor();
+  }, 45_000);
+
+  it('keeps an approved host offline when a look starts or becomes local-only', async () => {
+    const folder = '/home/v/cascade';
+    backend.hasSite({
+      'shop.html': '<h1>Shop</h1><script src="prices.js"></script><script src="https://shop.test/widget.js"></script>',
+      'prices.js': 'window.price = 42',
+    });
+    backend.changed.set('fix', [{ filePath: folder + '/shop.html', added: 1, removed: 0, made: true, parts: [] }]);
+    const w = await open();
+    let requests = 0;
+    await w.route('https://shop.test/widget.js', (route) => {
+      requests++;
+      return route.fulfill({ contentType: 'application/javascript', body: 'document.querySelector("h1").textContent = "Price " + window.price' });
+    });
+    await openChat(w);
+    const card = w.getByRole('region', { name: 'Website preview' });
+    await card.getByRole('button', { name: 'Allow', exact: true }).click();
+    await inside(card).getByRole('heading', { name: 'Price 42' }).waitFor();
+    expect(requests).toBe(1);
+
+    backend.offline.set('local', () => ({ ok: true, value: true }));
+    // This worker becomes local-only when it reads a dependency, after reading the HTML.
+    backend.offline.set('late', () => ({ ok: true, value: backend.wasTold('site:read').some((m) => m.look === 'late' && m.path === 'prices.js') }));
+    backend.offline.set('failed', () => ({ ok: false, error: 'look expired' }));
+    backend.offline.set('missing', () => ({ ok: true }));
+    const notes: string[] = [];
+    for (const look of backend.offline.keys()) {
+      backend.looksAt({ look, folder, sessionId: 'fix', path: 'shop.html' });
+      const reply = () => backend.wasTold('site:looked').find((m) => m.look === look);
+      await expect.poll(() => reply()?.ok, { timeout: 15_000 }).toBe(true);
+      expect(backend.wasTold('site:read')).toContainEqual({ look, path: 'prices.js' });
+      notes.push((JSON.parse(reply()!.output as string) as { notes: string }).notes);
+    }
+    expect(requests).toBe(1);
+    expect(backend.wasTold('site:offline')).toEqual([...backend.offline.keys()].map((look) => ({ look })));
+    for (const note of notes) expect(note).toContain('shop.test');
+  }, 45_000);
+
+  it('shows a web page in the Code view when asked, and looks at one for a run', async () => {
+    backend.hasSite({ 'a.html': '<h1>From the folder</h1><script>throw new Error("broken")</script>' });
+    const w = await open();
+    await w.evaluate(() => { Object.assign((window as unknown as { disk: Record<string, string> }).disk, { '/home/v/cascade/a.html': '<h1>From the folder</h1>' }); });
+    await w.getByRole('navigation').getByRole('button', { name: 'Code' }).click();
+    await w.locator('main').getByText('a.html', { exact: true }).click();
+    // Its text first: a file is opened here to be worked on.
+    await w.locator('.monaco-editor').first().waitFor();
+    await w.getByRole('radiogroup', { name: 'Show the web page as' }).getByRole('radio', { name: 'Page' }).click();
+    await inside(w.getByRole('region', { name: 'Website preview' })).getByRole('heading', { name: 'From the folder' }).waitFor();
+    if (process.env.CAPTURE_DIR) await w.screenshot({ path: path.join(process.env.CAPTURE_DIR, 'app-site-code.png') });
+    backend.looksAt({ look: 'l1', path: 'a.html', width: 390 });
+    await expect.poll(() => backend.wasTold('site:looked').length, { timeout: 15_000 }).toBe(1);
+    const [said] = backend.wasTold('site:looked') as [{ look: string; ok: boolean; output: string }];
+    const picture = JSON.parse(said.output) as { mime: string; width: number; notes: string };
+    expect([said.look, said.ok, picture.mime, picture.width]).toEqual(['l1', true, 'image/jpeg', 390]);
+    expect(picture.notes).toContain('Error: broken');
+    // The files for it were read in the name of that look.
+    expect(backend.wasTold('site:read')).toContainEqual({ path: 'a.html', look: 'l1' });
+    backend.looksAt({ look: 'l2', path: 'none.html' });
+    await expect.poll(() => backend.wasTold('site:looked').at(-1), { timeout: 5_000 }).toMatchObject({ look: 'l2', ok: false });
+    forgive(w, 'broken');
   }, 40_000);
 
   it('has a menu of its own for the right button, by what is under it', async () => {

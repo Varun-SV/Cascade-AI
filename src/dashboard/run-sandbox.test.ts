@@ -82,7 +82,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
   const before = process.env['CASCADE_GLOBAL_DIR'];
   /** What each run was, as the engine got it. */
   let runs: Array<{ tools: string[]; prompt: string; asked?: string; folder: string }> = [];
-  let during: (tools: ToolRegistry) => Promise<string> = async () => 'done';
+  let during: (tools: ToolRegistry, cascade: Cascade) => Promise<string> = async () => 'done';
 
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-sandbox-'));
@@ -93,7 +93,7 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     vi.spyOn(Cascade.prototype, 'run').mockImplementation(async function (this: Cascade, options: CascadeRunOptions) {
       const inside = this as unknown as { toolRegistry: ToolRegistry; workspacePath: string };
       runs.push({ tools: inside.toolRegistry.getToolDefinitions().map((t) => t.name).sort(), prompt: options.prompt, ...(options.routingPrompt ? { asked: options.routingPrompt } : {}), folder: inside.workspacePath });
-      return { output: await during(inside.toolRegistry), taskId: 't', durationMs: 1, usage: { totalTokens: 1, estimatedCostUsd: 0 } } as unknown as CascadeRunResult;
+      return { output: await during(inside.toolRegistry, this), taskId: 't', durationMs: 1, usage: { totalTokens: 1, estimatedCostUsd: 0 } } as unknown as CascadeRunResult;
     });
     const store = new MemoryStore(path.join(dir, 'memory.db'));
     server = new DashboardServer(config, store, path.join(dir, 'project'));
@@ -139,6 +139,227 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     window.on('sandbox:close', () => ran.push('closed'));
     return ran;
   };
+
+  it('refreshes the displayed site after a command creates it and each time a tool changes it', async () => {
+    const updates: unknown[] = [];
+    window.on('site:changed', (msg: unknown) => updates.push(msg));
+    during = async (_tools, cascade) => {
+      const wrote = ['notes.md'];
+      vi.spyOn(cascade, 'filesOfRun').mockReturnValue({ wrote, took: [] });
+      const done = (toolName: string) => cascade.emit('tool:result', { toolName, output: 'the result stays here' });
+      done('file_write');
+      fs.mkdirSync(path.join(dir, 'project', 'site'));
+      fs.writeFileSync(path.join(dir, 'project', 'site/index.html'), '<h1>Home</h1>');
+      wrote.push('site/index.html');
+      done('shell');
+      done('file_read');
+      done('file_edit');
+      return 'finished';
+    };
+    expect(await send()).toEqual({ output: 'finished' });
+    const update = { sessionId: 'chat', folder: path.join(dir, 'project'), page: 'site/index.html' };
+    expect(updates).toEqual([update, update]);
+  });
+
+  it('drops deleted pages from live selection before trying other pages and then assets', async () => {
+    const updates: unknown[] = [];
+    window.on('site:changed', (msg: unknown) => updates.push(msg));
+    const folder = path.join(dir, 'project');
+    during = async (_tools, cascade) => {
+      const wrote = ['old.html'];
+      vi.spyOn(cascade, 'filesOfRun').mockReturnValue({ wrote, took: [] });
+      const done = (toolName: string) => cascade.emit('tool:result', { toolName });
+      fs.writeFileSync(path.join(folder, 'index.html'), '<h1>Unrelated</h1>');
+      fs.writeFileSync(path.join(folder, 'old.html'), '<h1>Before</h1>');
+      done('file_write');
+      fs.unlinkSync(path.join(folder, 'old.html'));
+      done('file_delete');
+      fs.mkdirSync(path.join(folder, 'vendor'));
+      fs.writeFileSync(path.join(folder, 'vendor/template.html'), '');
+      fs.writeFileSync(path.join(folder, 'new.html'), '<h1>After</h1>');
+      wrote.push('vendor/template.html', 'style.css', 'new.html');
+      done('shell');
+      fs.unlinkSync(path.join(folder, 'new.html'));
+      done('file_delete');
+      return 'finished';
+    };
+    expect(await send()).toEqual({ output: 'finished' });
+    const site = { sessionId: 'chat', folder };
+    expect(updates).toEqual([
+      { ...site, page: 'old.html' }, { ...site, assets: [] },
+      { ...site, page: 'new.html' }, { ...site, assets: ['style.css'] },
+    ]);
+  });
+
+  it('refreshes a surviving page after a local dependency is deleted', async () => {
+    const updates: unknown[] = [];
+    window.on('site:changed', (msg: unknown) => updates.push(msg));
+    const folder = path.join(dir, 'project');
+    during = async (_tools, cascade) => {
+      const memory = cascade.getRouter().getRunMemory(folder);
+      cascade.getToolRegistry().protectFiles([path.join(folder, 'private.js')]);
+      for (const file of ['.cache/ignore.js', 'private.js', 'package.json', 'old.html', 'shop/data.json']) {
+        memory.noteFileDeleted(path.join(folder, file));
+      }
+      cascade.emit('tool:result', { toolName: 'file_delete' });
+      return 'finished';
+    };
+    expect(await send()).toEqual({ output: 'finished' });
+    expect(updates).toEqual([{ sessionId: 'chat', folder, assets: ['shop/data.json'] }]);
+  });
+
+  it('names assets for the preview when no HTML was written', async () => {
+    const updates: unknown[] = [];
+    window.on('site:changed', (msg: unknown) => updates.push(msg));
+    during = async (_tools, cascade) => {
+      const wrote = ['shop/data.json', '.cache/private.json', 'README.md'];
+      vi.spyOn(cascade, 'filesOfRun').mockReturnValue({ wrote, took: [] });
+      cascade.emit('tool:result', { toolName: 'file_edit' });
+      wrote.push('shop/main.css');
+      cascade.emit('tool:result', { toolName: 'file_edit' });
+      return 'finished';
+    };
+    expect(await send()).toEqual({ output: 'finished' });
+    const site = { sessionId: 'chat', folder: path.join(dir, 'project') };
+    expect(updates).toEqual([{ ...site, assets: ['shop/data.json'] }, { ...site, assets: ['shop/data.json', 'shop/main.css'] }]);
+  });
+
+  const reconnect = async (auth: Record<string, unknown>) => {
+    window.disconnect();
+    window.auth = auth;
+    await new Promise<void>((done) => { window.once('connect', done); window.connect(); });
+  };
+
+  it.each(['dashboard', 'wrong desktop token'])('skips folder checks promptly without a qualified preview window (%s)', async (client) => {
+    if (client === 'wrong desktop token') {
+      Object.assign(server, { desktopToken: 'desktop' });
+      await reconnect({ token: 'other', siteLook: true });
+    }
+    fs.writeFileSync(path.join(dir, 'project', 'a.html'), '<h1>Hi</h1>');
+    const asked = vi.fn();
+    window.on('site:look', asked);
+    const scan = vi.fn(() => true);
+    during = async (tools, cascade) => {
+      const signal = AbortSignal.timeout(1000);
+      const pages = cascade['webPages']!;
+      const listed = await pages.list(['a.html'], signal, scan);
+      await tools.execute('view_image', { image: 'a.html' }, { tierId: 'w', signal, showImage: () => {} } as unknown as ToolExecuteOptions);
+      const checked = await pages.check('a.html', signal).then(() => true, () => false);
+      return !listed.length && !checked && !signal.aborted ? 'skipped' : 'did not skip';
+    };
+    const result = await send();
+    expect(asked).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalled();
+    expect(result).toEqual({ output: 'skipped' });
+  });
+
+  it('sends folder looks to the reconnected session alone and stops when its last window leaves', async () => {
+    const { port } = (server as unknown as { httpServer: { address(): { port: number } } }).httpServer.address();
+    const other = io(`http://127.0.0.1:${port}`, { auth: { siteLook: true }, transports: ['websocket'], parser });
+    const wrong = vi.fn();
+    other.on('site:look', wrong);
+    other.emit('join:session', { sessionId: 'other' });
+    const seen: string[] = [];
+    window.on('site:look', ({ look, path }: { look: string; path: string }) => {
+      seen.push(path);
+      window.emit('site:looked', { look, ok: true, output: JSON.stringify({ faults: [], mime: 'image/png', data: 'eA==', width: 1, height: 1 }) });
+    });
+    const join = () => new Promise<void>((done) => {
+      window.once('run:progress', () => done());
+      window.emit('join:session', { sessionId: 'chat' });
+    });
+    during = async (tools, cascade) => {
+      await reconnect({ siteLook: true });
+      await join();
+      const signal = AbortSignal.timeout(1500);
+      await tools.execute('view_image', { image: 'a.html' }, { tierId: 'w', signal, showImage: () => {} } as unknown as ToolExecuteOptions);
+      await cascade['webPages']!.check('b.html', signal);
+      window.emit('leave:session', { sessionId: 'chat' });
+      // Acknowledgement means the server has processed the preceding leave.
+      await window.timeout(1000).emitWithAck('site:files', {});
+      const closed = await cascade['webPages']!.check('c.html', signal).then(() => false, () => !signal.aborted);
+      await join(); // Hear completion on the new connection.
+      return closed ? 'closed' : 'did not close promptly';
+    };
+    try {
+      expect(await send()).toEqual({ output: 'closed' });
+      expect(seen).toEqual(['a.html', 'b.html']);
+      expect(wrong).not.toHaveBeenCalled();
+    } finally { other.disconnect(); }
+  });
+
+  it('rechecks the live offline decision for a look after reading a dependency', async () => {
+    await reconnect({ siteLook: true });
+    fs.writeFileSync(path.join(dir, 'project', 'index.html'), '<script src="menu.js"></script>');
+    fs.writeFileSync(path.join(dir, 'project', 'menu.js'), 'window.menu = 1');
+    const decisions: unknown[] = [];
+    let local = false;
+    let last = '';
+    window.on('site:look', ({ look }: { look: string }) => {
+      last = look;
+      const offline = () => window.timeout(1500).emitWithAck('site:offline', { look }).catch(() => null);
+      void (async () => {
+        decisions.push(await offline());
+        await window.timeout(5000).emitWithAck('site:read', { look, path: 'menu.js' });
+        decisions.push(await offline());
+        window.emit('site:looked', { look, ok: true, output: JSON.stringify({ mime: 'image/png', data: 'eA==', width: 1, height: 1 }) });
+      })();
+    });
+    during = async (tools) => {
+      const view = () => tools.execute('view_image', { image: 'index.html' }, {
+        tierId: 'w', showImage: () => {}, isOffline: () => local,
+        mayRead: (file: string, to: unknown) => { if (to === 'model' && file.endsWith('menu.js')) local = true; return true; },
+      } as unknown as ToolExecuteOptions);
+      await view();
+      await view();
+      return 'shown';
+    };
+    expect(await send()).toEqual({ output: 'shown' });
+    expect(decisions).toEqual([false, true, true, true].map(value => ({ ok: true, value })));
+    expect(await window.timeout(3000).emitWithAck('site:offline', { look: last })).toEqual({ ok: true, value: true });
+  }, 20_000);
+
+  it('looks at a web page of the open folder in the window, which is given its files by the rules of the run', async () => {
+    Object.assign(server, { desktopToken: 'desktop' });
+    await reconnect({ token: 'desktop', siteLook: true });
+    const site = path.join(dir, 'project', 'site');
+    fs.mkdirSync(site);
+    for (const [name, text] of [['index.html', '<h1>Hi'], ['main.css', 'h1{}'], ['private.css', 'b{}'], ['.env', 'KEY=1']]) fs.writeFileSync(path.join(site, name!), text!);
+    const picture = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const seen: unknown[] = [];
+    let last = '';
+    window.on('site:look', (msg: { look: string }) => {
+      void (async () => {
+        const { look, ...rest } = msg;
+        last = look;
+        const get = async (event: string, more: object) => (await window.timeout(5000).emitWithAck(event, { look, ...more })) as { ok: boolean; value?: unknown };
+        const files = (await get('site:files', {})).value as Array<{ path: string }>;
+        const read = async (at: string) => { const r = await get('site:read', { path: at }); return r.ok ? Buffer.from(r.value as Uint8Array).toString() : 'no'; };
+        seen.push(rest, files.map((f) => f.path).sort(), [await read('site/main.css'), await read('site/private.css'), await read('site/.env'), await read('../memory.db')]);
+        window.emit('site:looked', { look: 'another', ok: true, output: '{}' });
+        window.emit('site:looked', { look, ok: true, output: JSON.stringify({ mime: 'image/png', data: picture, width: 1, height: 1, notes: 'It reported no errors.', faults: ['x fails'] }) });
+      })();
+    });
+    const shown: unknown[] = [];
+    const looked: string[] = [];
+    during = async (tools) => {
+      const view = async (input: object) => String(await tools.execute('view_image', input as Record<string, unknown>, { tierId: 'w', showImage: (i: unknown) => shown.push(i), mayRead: (p: string) => !p.endsWith('private.css') } as unknown as ToolExecuteOptions));
+      looked.push(await view({ image: 'site/index.html', width: 390 }), await view({ image: '../outside.html' }));
+      return 'looked';
+    };
+    expect(await send()).toEqual({ output: 'looked' });
+    expect(seen).toEqual([{ path: 'site/index.html', width: 390, verifyMissing: true, folder: path.join(dir, 'project'), sessionId: 'chat' }, ['site/index.html', 'site/main.css'], ['h1{}', 'no', 'no', 'no']]);
+    expect(looked[0]).toMatch(/^Showing the whole image[^]*It reported no errors\.$/);
+    expect(looked[1]).toMatch(/^Error: no web page can be shown/);
+    expect(shown).toHaveLength(1);
+    // Once the look is over its id reads nothing. The person at the window sees their own files, but nothing hidden.
+    expect(await window.timeout(5000).emitWithAck('site:read', { look: last, path: 'site/main.css' })).toMatchObject({ ok: false });
+    expect(await window.timeout(5000).emitWithAck('site:read', { path: 'site/private.css' })).toMatchObject({ ok: true });
+    const previous = path.join(dir, 'another');
+    expect(await window.timeout(5000).emitWithAck('site:files', { folder: previous })).toMatchObject({ ok: false });
+    expect(await window.timeout(5000).emitWithAck('site:read', { folder: previous, path: 'site/index.html' })).toMatchObject({ ok: false });
+    expect(await window.timeout(5000).emitWithAck('site:read', { path: 'site/.env' })).toMatchObject({ ok: false });
+  });
 
   it('has the sandbox\'s tools and the web, and nothing of this computer', async () => {
     const ran = serve();

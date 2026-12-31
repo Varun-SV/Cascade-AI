@@ -5,11 +5,12 @@
 // run could not see what it made in the sandbox, and delivered a picture book whose cover
 // had a star over the main character's face.
 
+import type { SiteFiles } from '../preview/site.js';
 import type { BrowserSandbox } from './sandbox.js';
 import { resolveSandboxFile } from './paths.js';
 import { bundlePage, missingFiles } from '../preview/bundle.js';
 import { checkPage, type PageLook } from '../preview/frame.js';
-import { allowedHosts, withKept } from '../preview/hosts.js';
+import { forSnapshot } from '../preview/hosts.js';
 import { pageFaults, pageNotes } from '../preview/notes.js';
 
 /** The most bytes a picture sent back may be: as base64 it stays under the protocol's 256K-character result. */
@@ -17,7 +18,7 @@ export const MAX_SNAPSHOT_BYTES = 170 * 1024;
 /** The longest edge a picture is sent at: enough to read a page's text and see its details. */
 export const SNAPSHOT_EDGE = 1600;
 
-export interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number; notes?: string; faults?: string[] }
+export interface Snapshot { mime: string; data: string; width: number; height: number; pages?: number; notes?: string; context?: string; faults?: string[]; missing?: string[]; syntaxErrors?: string[] }
 
 /** Something drawable at a size: a decoded image or a rendered page. */
 export interface Drawable {
@@ -81,7 +82,7 @@ export async function encodeToFit(d: Drawable): Promise<{ bytes: Uint8Array; wid
  * has none there, which the server reads as "not in this workspace".
  */
 export async function snapshotFile(
-  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'> & Partial<Pick<BrowserSandbox, 'onStatus'>>,
+  sandbox: SiteFiles & Partial<Pick<BrowserSandbox, 'onStatus'>>,
   input: Record<string, unknown>,
   deps: SnapshotDeps = browserDeps,
 ): Promise<Snapshot> {
@@ -100,7 +101,7 @@ export async function snapshotFile(
 }
 
 async function look(
-  sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'>, input: Record<string, unknown>, deps: SnapshotDeps,
+  sandbox: SiteFiles, input: Record<string, unknown>, deps: SnapshotDeps,
   still: <T>(work: Promise<T>) => Promise<T>, check: () => void, signal: AbortSignal,
 ): Promise<Snapshot> {
   const asked = typeof input['path'] === 'string' ? input['path'].trim() : '';
@@ -113,14 +114,27 @@ async function look(
   if (/\.html?$/i.test(hit.path)) {
     // As the user has it before them, with what the site keeps.
     const former = Array.isArray(input['changed']) ? new Set<string>(input['changed']) : undefined;
-    const { html, missing: bundled, unbuilt, own } = withKept(sandbox, await still(bundlePage(hit.path, { files, former, check, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) })));
+    const made = await still(bundlePage(hit.path, { files, former, check, read: (path) => sandbox.read(path), ...(sandbox.given ? { given: () => sandbox.given!() } : {}) }));
+    // Only a live, online look may reuse a visible preview's host grants.
+    const isolated = input['press'] === true || (!!sandbox.offline && await still(sandbox.offline()) !== false);
+    const { html, missing: bundled, unbuilt, hosts } = forSnapshot(sandbox, hit.path, made, isolated);
     const width = number('width');
     const screen = number('page');
-    const seen = await deps.webPage(html, { signal, hosts: allowedHosts(sandbox, own), ...(width ? { width } : {}), ...(screen ? { screen } : {}), ...(input['press'] === true ? { press: true } : {}) });
+    const seen = await deps.webPage(html, { signal, hosts, ...(width ? { width } : {}), ...(screen ? { screen } : {}), ...(input['press'] === true ? { press: true } : {}) });
     const drawn = await deps.image(Uint8Array.from(atob(seen.picture.split(',')[1]!), (c) => c.charCodeAt(0)));
     const fit = await encodeToFit(drawn);
     const missing = missingFiles(hit.path, files, bundled, seen.failedResources, former);
-    return { mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: seen.screens, notes: pageNotes(seen, missing, unbuilt), faults: pageFaults(seen, missing, unbuilt) };
+    // A folder can hide files from this run. Its host checks which paths can be reported.
+    const verify = input['verifyMissing'] === true;
+    const report = verify ? [] : missing;
+    const pending = verify && !unbuilt && missing.length > 0 && input['press'] !== true;
+    return {
+      mime: 'image/jpeg', data: toBase64(fit.bytes), width: fit.width, height: fit.height, pages: seen.screens,
+      notes: pageNotes(seen, report, unbuilt, pending), faults: pageFaults(seen, report, unbuilt),
+      // The host may need to drop script errors caused by files this look could not read.
+      ...(pending ? { context: pageNotes({ ...seen, problems: [] }, [], false, true) } : {}),
+      ...(verify ? { missing: unbuilt ? [] : missing, syntaxErrors: seen.syntaxErrors ?? [] } : {}),
+    };
   }
   const bytes = await sandbox.read(hit.path);
 

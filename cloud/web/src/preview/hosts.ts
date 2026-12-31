@@ -7,7 +7,7 @@ import { canonicalHost } from './frame.js';
 import type { Kept } from './harness.js';
 
 /** Of a sandbox, until it starts anew. By host, one entry for each yes: the fingerprints of the user's own files that the question named. */
-interface Allowed { life: number | undefined; hosts: Map<string, ReadonlySet<string>[]>; kept: { all: Kept | null; own: Set<string>; theirs: Set<string> } }
+interface Allowed { life: number | undefined; hosts: Map<string, ReadonlySet<string>[]>; kept: { all: Kept | null; own: Set<string>; theirs: Set<string>; raw?: string } }
 const allowed = new WeakMap<object, Allowed>();
 type Place = object & { readonly life?: number };
 const of = (place: Place): Allowed => {
@@ -38,17 +38,29 @@ interface Page { html: string; files: readonly string[]; theirs: readonly string
  * What a page of the site keeps, for the next one. What it had of the user's goes with it: it may have kept that, and
  * the next page may load from a host that was allowed for a page without it.
  */
-export function keep(place: Place, all: Kept, by: Pick<Page, 'own' | 'theirs'>): void {
+export function keep(place: Place, all: Kept, by: Pick<Page, 'own' | 'theirs'> & { raw?: string }): void {
   const { kept } = of(place);
+  // Storage can carry values forward from a different page, draft or withheld script.
+  // Remember a single contributing bundle only until the first mismatch.
+  kept.raw = !kept.all || kept.raw === by.raw ? by.raw : undefined;
   kept.all = all;
   if (!Object.keys(all.local).length && !Object.keys(all.session).length && !Object.keys(all.cookies).length) {
     kept.all = null;
+    kept.raw = undefined;
     kept.own.clear();
     kept.theirs.clear();
     return;
   }
   for (const mark of by.own) kept.own.add(mark);
   for (const name of by.theirs) kept.theirs.add(name);
+}
+
+/** A folder look has its own read policy. Reuse storage only when its freshly
+ * built page matches every contributor. Host consent still checks the file fingerprints. */
+export function forSnapshot<T extends Page>(source: Place & { preview?(entry: string): object | undefined }, entry: string, page: T, isolated: boolean) {
+  const live = !isolated && source.preview?.(entry);
+  const copy = withKept(live && of(live).kept.raw === page.html ? live : source, page);
+  return { ...copy, hosts: isolated ? [] : allowedHosts(live || source, copy.own) };
 }
 
 /** The page with what the site's pages kept so far, and with what of the user's that may hold. */

@@ -5,6 +5,7 @@ import type { BrowserSandbox } from '../sandbox/sandbox.js';
 import type { PageMessage } from '../preview/frame.js';
 import { digest } from '../preview/digest.js';
 import { allowedHosts } from '../preview/hosts.js';
+import { SiteView } from '../preview/site.js';
 import { createLinuxSandbox } from '../sandbox/sandbox.js';
 import SitePreview from './SitePreview.js';
 
@@ -14,6 +15,16 @@ vi.mock('../preview/frame.js', async (real) => ({ ...await real<object>(), tell:
 afterEach(cleanup);
 
 describe('the preview of a website', () => {
+  it('never opens an unrelated index if a selected folder page vanishes before the refresh', async () => {
+    const read = vi.fn(async () => new TextEncoder().encode('<h1>Other site</h1>'));
+    const view = new SiteView({ files: async () => [{ path: 'index.html', size: 19 }], read }, { requireChoice: true });
+    view.choose('removed.html');
+    await waitFor(() => expect(view.state().pages).toEqual(['index.html']));
+    expect(read).not.toHaveBeenCalled();
+    expect(view.state().page).toBeNull();
+    view.dispose();
+  });
+
   it('asks again for a host once a picture that the user gave is in the page', async () => {
     const image = '.cascade/inputs/r2/image-1.png';
     const gave = new Map<string, string>();
@@ -72,6 +83,17 @@ describe('the preview of a website', () => {
     await act(async () => { await new Promise((r) => { setTimeout(r, 50); }); });
     expect(reads).toEqual(['index.html']);
     expect(screen.queryByTitle(/^Preview of/)).toBeNull();
+  });
+
+  it('does not leave one page standing under the name of another', async () => {
+    const sandbox = { files: async () => ['index.html', 'two.html'].map((path) => ({ path, size: 1 })), read: async (path: string) => { if (path === 'two.html') throw new Error('It cannot be read.'); return new TextEncoder().encode('<p>one</p>'); } } as unknown as BrowserSandbox;
+    const { container } = render(<SitePreview sandbox={sandbox} version={1} />);
+    await screen.findByTitle('Preview of index.html', {}, { timeout: 4_000 });
+    fireEvent.change(screen.getByLabelText('Page'), { target: { value: 'two.html' } });
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('It cannot be read.'); });
+    expect(container.querySelector('iframe')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Page'), { target: { value: 'index.html' } });
+    await screen.findByTitle('Preview of index.html');
   });
 
   it('is gone with its page and every yes when a read makes the sandbox start anew', async () => {

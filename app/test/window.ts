@@ -63,11 +63,15 @@ export interface Window extends Page { problems: string[] }
 /** Plays the Python sandbox's page: it starts, runs what it is told by saying so, and has a file. */
 const RUNNER = `<!doctype html><script>addEventListener('message', (e) => {
   const port = e.ports[0]; if (!port) return;
+  const files = { 'out/sum.csv': 'total\\n1234\\n' };
   port.onmessage = ({ data: m }) => {
     if (m.type === 'boot') setTimeout(() => port.postMessage({ type: 'booted', packages: [] }), 400);
-    if (m.type === 'call') port.postMessage({ type: 'result', id: m.id, json: JSON.stringify({ ok: true, output: 'ran ' + m.input }) });
-    if (m.type === 'files') port.postMessage({ type: 'files', id: m.id, json: '[{"path":"out/sum.csv","size":11}]' });
-    if (m.type === 'read') port.postMessage({ type: 'read', id: m.id, bytes: new TextEncoder().encode('total\\n1234\\n') });
+    if (m.type === 'call') {
+      if (m.tool === 'file_write') { const { path, content } = JSON.parse(m.input); files[path] = content; }
+      port.postMessage({ type: 'result', id: m.id, json: JSON.stringify({ ok: true, output: 'ran ' + m.input }) });
+    }
+    if (m.type === 'files') port.postMessage({ type: 'files', id: m.id, json: JSON.stringify(Object.entries(files).map(([path, text]) => ({ path, size: text.length }))) });
+    if (m.type === 'read') port.postMessage({ type: 'read', id: m.id, bytes: new TextEncoder().encode(files[m.path]) });
   };
   port.postMessage({ type: 'ready', protocol: 1 });
 });</script>`;
@@ -133,8 +137,15 @@ export async function startWindow(dist: string, browser: Browser) {
     res.setHeader('Content-Type', TYPES[path.extname(file)] ?? 'application/octet-stream');
     res.end(fs.readFileSync(file));
   });
+  let site: Record<string, string> = {};
+  const offline = new Map<string, () => unknown>();
   const io = new Server(server, { parser });
-  io.on('connection', (socket) => { socket.onAny((event: string, data: Record<string, unknown>) => { told.push({ event, data }); }); });
+  io.on('connection', (socket) => { socket.onAny((event: string, data: Record<string, unknown>) => { told.push({ event, data }); });
+    // The website in the open folder, as the backend gives its files out.
+    socket.on('site:files', (_msg: unknown, reply: (said: unknown) => void) => reply({ ok: true, value: Object.entries(site).map(([file, text]) => ({ path: file, size: text.length })) }));
+    socket.on('site:read', (msg: { path: string }, reply: (said: unknown) => void) => reply(msg.path in site ? { ok: true, value: Buffer.from(site[msg.path]!) } : { ok: false, error: 'none' }));
+    socket.on('site:offline', ({ look }: { look: string }, reply: (said: unknown) => void) => reply(offline.get(look)?.() ?? { ok: true, value: false }));
+  });
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   const { port } = server.address() as AddressInfo;
 
@@ -220,6 +231,8 @@ export async function startWindow(dist: string, browser: Browser) {
       io.emit('tier:status', { tierId, role, label, status, parentId, sessionId, currentAction });
     return {
       agent,
+      siteChanged: (page: string) => io.emit('site:changed', { sessionId, folder: '/home/v/cascade', page }),
+      assetsChanged: (assets: string[]) => io.emit('site:changed', { sessionId, folder: '/home/v/cascade', assets }),
       team: () => { agent('T1', 'T1', 'Plan the fix', 'COMPLETED'); agent('m', 'T2', 'Session refresh', 'ACTIVE', 'T1', 'Reading the results'); agent('a', 'T3', 'Fix the refresh', 'COMPLETED', 'm'); agent('b', 'T3', 'Write the test', 'ACTIVE', 'm', 'Using tool: shell'); },
       /** Four sections of three, too many for a graph. */
       largeTeam: () => {
@@ -257,5 +270,12 @@ export async function startWindow(dist: string, browser: Browser) {
   };
   const wasTold = (event: string): Array<Record<string, unknown>> => told.filter((t) => t.event === event).map((t) => t.data);
   const works = (id: string): void => { busy = id; };
-  return { open, run, unrecorded, works, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); busy = ''; lost = ''; insights = 'some'; changed.clear(); }, close: async () => { await io.close(); server.close(); } };
+  const hasSite = (files: Record<string, string>): void => { site = files; };
+  /** The backend asks only a window that advertised its page handler. */
+  const looksAt = (msg: object): void => {
+    const window = [...io.sockets.sockets.values()].find((s) => s.handshake.auth?.siteLook === true);
+    if (!window) throw new Error('No window advertised site:look.');
+    window.emit('site:look', msg);
+  };
+  return { hasSite, looksAt, offline, open, run, unrecorded, works, opensSandbox, holdUploads, holdChats, lose, changed, wasTold, unused: () => { insights = 'none'; }, forget: () => { told.length = 0; deleted.clear(); busy = ''; lost = ''; insights = 'some'; changed.clear(); offline.clear(); site = {}; }, close: async () => { await io.close(); server.close(); } };
 }

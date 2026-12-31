@@ -21,6 +21,7 @@ import { folderName, sameFolder } from '../lib/projects.js';
 import { isOpening } from '../lib/goes-now.js';
 import { useStarting } from '../lib/places.js';
 import { SandboxFiles } from './SandboxFiles.js';
+import { ChatSites } from './ChatSites.js';
 import { useChats } from '../lib/useChats.js';
 
 interface Props {
@@ -194,6 +195,7 @@ export function ChatPanel({ socket, compact }: Props) {
           {currentSessionId && <UnrecordedCard sessionId={currentSessionId} />}
           {!streaming && currentSessionId && <StoppedCard sessionId={currentSessionId} onAgain={asked && !opening ? () => ask(asked.content, { files: asked.attachments ?? [] }) : undefined} />}
           {!streaming && messages.length > 0 && currentSessionId && <ChangesCard sessionId={currentSessionId} />}
+          {messages.length > 0 && currentSessionId && <ChatSites key={currentSessionId} chat={currentSessionId} socket={socket} version={`${messages.length} ${streaming}`} working={streaming && currentSessionId === runSessionId} />}
           {!streaming && messages.length > 0 && <SandboxFiles key={`${currentSessionId} ${messages.length}`} chat={currentSessionId} />}
           <SaidInChat items={saidHere} onLater={(id) => setCourse(id, 'next')} />
         </div>
