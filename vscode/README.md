@@ -16,6 +16,7 @@ Ask about your code, and watch a team of AI agents work on the answer. One plans
 - **Choose how much effort goes in.** **Fast** uses one model. **Balanced** lets Cascade decide. **Quality** can spend more for a more thorough result.
 - **See what it cost,** below each answer, when the model reports it.
 - **Use your ChatGPT plan or GitHub Copilot:** let Cascade run on this computer instead of on cascadeai.in. See [below](#run-on-this-computer).
+- **See a website while it is built:** open an HTML file and click **Preview Website** at the top right. The page runs beside your code, with its styles, scripts and pictures, and changes as you type. **Change a part** lets you click something in it and puts it into your message. The page runs apart from VS Code, without a network, unless you allow an address.
 - **Set it up your way:** the account icon → **Settings** has the models for planning, managing and working, what may be used on this computer, limits for a message and for a day, thinking, skills, and the web search, with a service of your own if you like.
 
 ## Get started

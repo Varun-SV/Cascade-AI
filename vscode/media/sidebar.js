@@ -381,6 +381,7 @@ function renderOptions() {
 let state;
 let focusRequest;
 let pendingMessage;
+let pendingPreview = '';
 let previousFocus;
 const busy = () => !state || state.chat.busy || state.busy || state.loginPending;
 const atBottom = () => feed.scrollHeight - feed.scrollTop - feed.clientHeight < 56;
@@ -522,7 +523,7 @@ function render(next) {
   $('#connected').hidden = !account;
   $('#cancel').hidden = !state.running;
   for (const button of all('[data-action], [data-start], #attach')) {
-    button.disabled = busy() && !['stop', 'cancelLogin', 'cancel', 'guide'].includes(button.dataset.action);
+    button.disabled = busy() && !['stop', 'cancelLogin', 'cancel', 'guide', 'website'].includes(button.dataset.action);
   }
   $('#send').hidden = chat.running;
   $('#stop').hidden = !chat.running;
@@ -565,6 +566,11 @@ function render(next) {
     $('#bottom').hidden = atBottom() || !last;
     if (changed && !loginPending) question.focus();
   }
+  // Sign-in can publish an account and then create a new chat before the composer is visible.
+  if (account && !loginPending && pendingPreview) {
+    draft(pendingPreview);
+    pendingPreview = '';
+  }
   focus();
 }
 
@@ -579,6 +585,11 @@ window.addEventListener('message', ({ data }) => {
       updateReply(turn);
       if (scroll) scrollDown();
     }
+  } else if (data?.type === 'draft') {
+    closePage();
+    const text = String(data.text);
+    if (state?.account && !state.loginPending) draft(text);
+    else pendingPreview = (pendingPreview ? pendingPreview + '\n' + text : text).slice(0, 100000);
   } else if (data?.type === 'focus') {
     focusRequest = data.destination;
     focus();

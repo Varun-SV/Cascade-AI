@@ -4,9 +4,9 @@ name: VS Code preview
 on:
   push:
     branches: [main]
-    paths: ['vscode/**', '.github/workflows/vscode-preview.yml']
+    paths: ['vscode/**', 'src/preview/browser/**', '.github/workflows/vscode-preview.yml']
   pull_request:
-    paths: ['vscode/**', '.github/workflows/vscode-preview.yml']
+    paths: ['vscode/**', 'src/preview/browser/**', '.github/workflows/vscode-preview.yml']
   workflow_dispatch:
   workflow_call:
 
@@ -27,8 +27,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22.22.2'
+          cache: 'npm'
       - name: Run offline tests
         run: npm test
+      # Its code is shared with the rest of Cascade, and so are its packages.
+      - name: Install the packages it is built with
+        working-directory: .
+        run: npm ci --ignore-scripts
+      - name: Build the page of the website preview
+        run: npm run build
       - name: Check sidebar interactions and layout in Chrome
         run: |
           npm install --no-save --ignore-scripts --prefix "$RUNNER_TEMP/checks" playwright-core@1.60.0

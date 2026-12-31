@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { report, demo } = require('../report');
 const { actionFor } = require('../sidebar');
+const { pageHtml } = require('../preview');
 
 async function main() {
   const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
@@ -16,7 +17,8 @@ async function main() {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
-      if (message.type() === 'error') errors.push(message.text());
+      // The preview's rules hold one for browsers to come, which Chrome names as unknown. Its page is kept in without it.
+      if (message.type() === 'error' && message.text() !== "Unrecognized Content-Security-Policy directive 'webrtc'.") errors.push(message.text());
     });
     const root = 'https://view.test';
     const assets = {
@@ -27,6 +29,8 @@ async function main() {
       '/sidebar.css': { contentType: 'text/css', body: ':root{--vscode-font-size:13px;--vscode-font-family:Arial;--vscode-panel-border:#555;--vscode-foreground:#ddd;--vscode-sideBar-background:#181818;--vscode-button-background:#2271cd;--vscode-button-foreground:white}\n' + readFileSync('media/sidebar.css', 'utf8') },
       '/sidebar.js': { contentType: 'text/javascript', body: readFileSync('media/sidebar.js', 'utf8') },
       '/activity.js': { contentType: 'text/javascript', body: readFileSync('media/activity.js', 'utf8') },
+      '/website': { contentType: 'text/html', body: pageHtml({ script: root + '/preview.js', start: 'index.html', cspSource: root }) },
+      '/preview.js': { contentType: 'text/javascript', body: readFileSync('media/preview.js', 'utf8') },
       '/report': { contentType: 'text/html', body: report(demo).replace('<style>', '<style>:root{--vscode-font-family:Arial;--vscode-font-size:13px;--vscode-editor-font-family:monospace;--vscode-editor-font-size:14px}') },
     };
     await page.route('**/*', route => {
@@ -67,7 +71,28 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     };
     await page.goto(root);
     assert.equal((await last()).type, 'ready');
+    // A selection can open Chat before its initial status comes back.
+    await post({ type: 'draft', text: 'In index.html, change this part (h1): ' });
+    await post(state);
+    assert.equal(await page.locator('#question').inputValue(), 'In index.html, change this part (h1): ');
+    assert.equal((await last()).type, 'ready');
     await post({ chat });
+    assert.equal(await page.locator('#question').inputValue(), '');
+    // A signed-out selection can precede both the account update and the new chat created at sign-in.
+    const signedOut = { chat: { turns: [], history: [], pins: [] } };
+    await post(signedOut);
+    await post({ type: 'draft', text: 'In shop.html, change this part (button): ' });
+    await post({ ...signedOut, loginPending: true });
+    await post({ ...state, loginPending: true });
+    const signedIn = { ...state, chat: { ...chat, id: 'after-login' } };
+    await post({ ...signedIn, loginPending: true });
+    await post(signedIn);
+    assert.equal(await page.locator('#question').inputValue(), 'In shop.html, change this part (button): ');
+    assert.equal((await last()).type, 'ready');
+    await post(signedOut);
+    await post(state);
+    assert.equal(await page.locator('#question').inputValue(), '');
+    await post(signedOut);
     for (const width of [180, 240, 320, 460]) await widthCheck(width);
     await capture('welcome');
     await click('#account');
@@ -105,6 +130,11 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     const thread = { ...chat, title: turn.question, turns: [turn], history: [{ id: 'local', title: turn.question, updated: Date.now() }] };
     await post({ ...state, chat: { ...thread, busy: true, running: true } });
     assert.equal(await question.inputValue(), '');
+    await click('#account');
+    await click('[data-page=settings]');
+    assert.ok(await page.locator('[data-action=website]').isEnabled());
+    await click('[data-action=website]');
+    assert.equal((await last()).type, 'website');
     const agents = [
       { id: 1, role: 'T1', model: 'example:planner', status: 'ACTIVE', started: 0, steps: [{ phase: 'delegating' }] },
       { id: 2, role: 'T2', parent: 1, model: 'example:manager', status: 'ACTIVE', started: 1500, steps: [{ phase: 'checking' }] },
@@ -321,6 +351,55 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     assert.equal(await page.locator('#mode').inputValue(), 'cascade-fast');
     await post({ chat });
     assert.equal(await page.locator('#turns').textContent(), '');
+    // The website panel: its page asks for the files, shows the site and hands on what is pointed at.
+    await page.addInitScript(() => {
+      const site = { 'index.html': '<link rel="stylesheet" href="a.css"><h1>Bakery</h1><a href="https://example.org/">Out</a><a href="about.html">About</a>', 'a.css': 'h1{color:rgb(1, 2, 3)}' };
+      window.said = [];
+      window.site = site;
+      window.acquireVsCodeApi = () => ({ postMessage: m => {
+        window.said.push(m);
+        const answer = value => window.parent.postMessage({ type: 'answer', id: m.id, value }, '*');
+        if (m.type === 'files') answer(Object.entries(site).map(([path, text]) => ({ path, size: text.length })));
+        if (m.type === 'read') answer(new TextEncoder().encode(site[m.path]));
+      } });
+    });
+    await page.goto(root + '/website');
+    const website = page.frameLocator('iframe[title^="Preview of"]').frameLocator('iframe');
+    await website.locator('h1').waitFor();
+    assert.equal(await website.locator('h1').evaluate(h => getComputedStyle(h).color), 'rgb(1, 2, 3)');
+    const beforeEdit = await page.locator('#site iframe').elementHandle();
+    await page.evaluate(() => { window.site['a.css'] = 'h1{color:rgb(9, 9, 9)}'; window.postMessage({ type: 'changed' }, '*'); });
+    await page.waitForFunction(() => window.said.filter(m => m.type === 'read' && m.path === 'a.css').length > 1);
+    // Reading the CSS precedes the swap. Point at the page the user actually sees after the edit.
+    await beforeEdit.waitForElementState('hidden');
+    assert.equal(await website.locator('h1').evaluate(h => getComputedStyle(h).color), 'rgb(9, 9, 9)');
+    await capture('website');
+    await page.getByRole('button', { name: 'Change a part' }).click();
+    await website.locator('h1').click();
+    await page.waitForFunction(() => window.said.some(m => m.type === 'ask'));
+    assert.equal(await page.evaluate(() => window.said.find(m => m.type === 'ask').page), 'index.html');
+    assert.equal(await page.evaluate(() => window.said.find(m => m.type === 'ask').text), 'In index.html, change this part (h1, “Bakery”): ');
+    await website.getByRole('link', { name: 'Out', exact: true }).click();
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.said.find(m => m.type === 'open').url), 'https://example.org/');
+    await page.evaluate(() => { window.site['about.html'] = '<h1>About</h1>'; });
+    await post({ type: 'show', page: 'missing.html' });
+    await page.waitForFunction(() => document.querySelector('[role=alert]').textContent.includes('missing.html'), null, { timeout: 3000 });
+    // The separate, hidden parser frame stays alive outside the preview.
+    assert.equal(await page.locator('#site iframe').count(), 0);
+    await page.getByRole('combobox', { name: 'Page' }).selectOption('about.html');
+    await website.getByText('About', { exact: true }).waitFor();
+    await post({ type: 'show', page: 'index.html' });
+    await website.getByText('Bakery', { exact: true }).waitFor();
+    // Once a link is followed, the destination is the selected page even if the original vanishes.
+    await website.getByRole('link', { name: 'About' }).click();
+    await website.getByRole('heading', { name: 'About' }).waitFor();
+    await page.evaluate(() => {
+      delete window.site['index.html'];
+      window.site['about.html'] = '<h1>Our story</h1>';
+      window.postMessage({ type: 'changed' }, '*');
+    });
+    await website.getByRole('heading', { name: 'Our story' }).waitFor({ timeout: 6000 });
     await page.goto(root + '/report');
     for (const width of [240, 420, 900]) await widthCheck(width);
     assert.ok(await page.locator('article').isVisible());

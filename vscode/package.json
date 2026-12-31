@@ -184,6 +184,12 @@
         "category": "Cascade AI",
         "title": "Sign Out",
         "icon": "$(sign-out)"
+      },
+      {
+        "command": "cascadeAi.website",
+        "category": "Cascade AI",
+        "title": "Preview Website",
+        "icon": "$(open-preview)"
       }
     ],
     "menus": {
@@ -214,6 +220,20 @@
         {
           "command": "cascadeAi.ask",
           "group": "1_selection@4"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "cascadeAi.website",
+          "when": "resourceExtname =~ /^\\.html?$/ && isWorkspaceTrusted",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "cascadeAi.website",
+          "when": "resourceExtname =~ /^\\.html?$/ && isWorkspaceTrusted",
+          "group": "navigation@40"
         }
       ]
     },
@@ -468,8 +488,9 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs test/memory.test.cjs test/local.test.cjs test/network.test.cjs test/options.test.cjs",
-    "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies"
+    "test": "node --test test/extension.test.cjs test/chat.test.cjs test/auth.test.cjs test/settings.test.cjs test/project.test.cjs test/memory.test.cjs test/local.test.cjs test/network.test.cjs test/options.test.cjs test/preview.test.cjs",
+    "package": "npm run build && npx --yes @vscode/vsce@3.6.2 package --no-dependencies",
+    "build": "npx --yes esbuild@0.27.7 ../src/preview/browser/panel.ts --bundle --minify --format=iife --target=es2022 --outfile=media/preview.js"
   },
   "icon": "media/icon.png",
   "galleryBanner": {

@@ -137,6 +137,7 @@ function host(more, local) {
     },
   };
   const api = {
+    RelativePattern: class {},
     Uri: { joinPath: (base, file) => ({ fsPath: require('node:path').join(base?.fsPath || require('node:path').dirname(__dirname), file) }) },
     window: ui, workspace: { isTrusted: true, getConfiguration: () => ({ get: (name, other) => name === 'dashboardPort' ? 4891 : other }) },
     ViewColumn: { Beside: 2 }, ProgressLocation: { Notification: 15 },
@@ -512,6 +513,41 @@ test('connection checks use the authenticated route list without sending code', 
   await assert.rejects(checkConnection(key, async () => reply({ data: [] })), /three Cascade routes/);
   await assert.rejects(checkConnection(key, async () => reply({}, 401)), /Access denied/);
 });
+test('a request from Website Preview opens Chat and waits for the composer without sending', async () => {
+  const h = host();
+  const dispose = () => ({ dispose() {} });
+  let preview, chat, changed;
+  const delivered = [];
+  h.api.workspace.workspaceFolders = [{ uri: { fsPath: '/project' } }];
+  h.api.workspace.createFileSystemWatcher = () => ({ onDidChange: dispose, onDidCreate: dispose, onDidDelete: dispose });
+  h.api.workspace.onDidChangeTextDocument = h.ui.onDidChangeActiveTextEditor = dispose;
+  h.ui.createWebviewPanel = () => ({
+    onDidDispose: dispose, webview: { asWebviewUri: u => u, cspSource: 'https://media.test', onDidReceiveMessage(fn) { preview = fn; return dispose(); } },
+  });
+  await h.run('website');
+  preview({ type: 'ask', text: 'Change the heading' });
+  await new Promise(resolve => setImmediate(resolve));
+  const id = manifest.contributes.views.cascadeAi.find(v => v.name === 'Chat').id;
+  assert.equal(h.commands.at(-1)[0], id + '.focus');
+  const view = {
+    visible: true, onDidChangeVisibility(fn) { changed = fn; return dispose(); }, onDidDispose: dispose,
+    webview: { asWebviewUri: u => u, cspSource: 'https://media.test', onDidReceiveMessage(fn) { chat = fn; return dispose(); }, postMessage(m) { delivered.push(m); return true; } },
+  };
+  h.ui.provider.resolveWebviewView(view);
+  chat({ type: 'ready' });
+  const drafts = () => delivered.filter(m => m.type === 'draft').map(m => m.text);
+  assert.deepEqual(drafts(), ['Change the heading']);
+  // A retained sidebar can become visible after the focus command has finished. It won't send another ready event.
+  view.visible = false;
+  preview({ type: 'ask', text: 'Fix the button' });
+  await new Promise(resolve => setImmediate(resolve));
+  view.visible = true;
+  changed();
+  changed();
+  assert.deepEqual(drafts(), ['Change the heading', 'Fix the button']);
+  assert.equal(h.calls.length, 0);
+});
+
 test('installed sidebar routes a plain question to streaming chat without exposing credentials or editor contents', async () => {
   const h = host();
   h.ui.activeTextEditor = undefined;
@@ -532,9 +568,12 @@ test('installed sidebar routes a plain question to streaming chat without exposi
   await h.run('setKey');
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(delivered.at(-1).account, 'key');
-  h.net.send = async () => new Response(
-    'data: {"choices":[{"delta":{"content":"Hello!"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
-    { headers: { 'Content-Type': 'text/event-stream' } });
+  h.net.send = async () => {
+    receive({ type: 'website' });
+    return new Response(
+      'data: {"choices":[{"delta":{"content":"Hello!"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } });
+  };
   receive({ type: 'send', question: 'Say hello', mode: 'cascade' });
   for (let i = 0; i < 100 && delivered.at(-1)?.chat?.turns[0]?.status !== 'complete'; i++) {
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -542,6 +581,7 @@ test('installed sidebar routes a plain question to streaming chat without exposi
   assert.equal(h.calls.length, 1);
   assert.equal(JSON.parse(h.calls[0].opts.body).messages.at(-1).content, 'Say hello');
   assert.equal(delivered.at(-1).chat.turns[0].answer, 'Hello!');
+  assert.equal(h.commands.at(-1)?.[0], 'cascadeAi.website');
   assert.equal(JSON.stringify(delivered).includes(key), false);
   await h.run('forgetKey');
   await new Promise(resolve => setImmediate(resolve));
