@@ -71,8 +71,15 @@ function run(input: HarnessInput): void {
     const get = (): undefined => { if (!told) { told = true; problem('error', `The preview has no ${what} for the page. In a browser this works.`); } };
     try { Object.defineProperty(window, name, { get, configurable: true }); } catch { /* it stays as it is */ }
   }
-  // No window comes up from within the preview. A question that nobody sees is answered as somebody would who has just clicked.
-  Object.assign(window, { confirm: () => true, prompt: (_: unknown, answer: unknown = '') => String(answer) });
+  // No window comes up from within the preview. Nobody has said yes then, so the answer is no, and that is told once for each.
+  for (const [name, answer] of [['confirm', false], ['prompt', null], ['alert', undefined]] as const) {
+    let told = false;
+    const ask = (what: unknown): unknown => {
+      if (!told) { told = true; problem('error', `The preview cannot show ${name}(${text(what ?? '').slice(0, 100)})${answer === undefined ? '' : ', so it was answered with no'}. In a browser this works.`); }
+      return answer;
+    };
+    try { Object.defineProperty(window, name, { value: ask, configurable: true, writable: true }); } catch { /* it stays as it is, and shows nothing either */ }
+  }
 
   // No rule of a page keeps WebRTC in, so the page does not get it. A frame of its own would bring it a new
   // one, so it gets none: all text that becomes a part of the page goes through this one gate (frame.ts has the

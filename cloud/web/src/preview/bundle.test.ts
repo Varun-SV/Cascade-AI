@@ -316,6 +316,20 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(files.sort()).toEqual(['data/items.json', 'data/last.json', 'index.html', 'lists/all.json', 'lists/more.csv', 'models/robot.glb', 'photos/a.png']);
   });
 
+  it('takes what is in a folder where a script puts their names together', async () => {
+    const all = { 'lang/en.json': '{}', 'lang/de.json': '{}', 'lang/old/fr.json': '{}', 'parts/top.html': '<b>', 'notes/a.json': '{}', 'attached/lang/x.json': '{}', 'root.json': '{}', 'themes/dark.css': 'b{}', 'pages/shop.js': '1', 'models/car.glb': 'G', 'other/x.glb': 'G' };
+    const { files } = await bundlePage('index.html', site({ 'index.html': "<script src=\"app.js\"></script>", 'app.js': "const l = navigator.language; fetch('lang/' + l + '.json'); fetch(`./parts/${l}.html`); const by = '/'; fetch('attached/lang/' + l); link.href = 'themes/' + l + '.css'; script.src = `pages/${l}.js`; load('models/' + l + '.glb')", ...all }));
+    expect(files.sort()).toEqual(['app.js', 'index.html', 'lang/de.json', 'lang/en.json', 'models/car.glb', 'pages/shop.js', 'parts/top.html', 'themes/dark.css']);
+  });
+
+  it('gives data and styles an address for an import by a name that is made', async () => {
+    const pages = { 'index.html': '<script type="module" src="js/main.js"></script>', 'js/lang/en.json': '{"a":1}', 'js/lang/en.css': 'b{}', 'js/lang/note.txt': 'x' };
+    const map = async (code: string) => Object.keys((JSON.parse(parsed((await bundlePage('index.html', site({ ...pages, 'js/main.js': code }))).html).querySelector('script[type="importmap"]')!.textContent!) as { imports: object }).imports).filter((name) => !/\.js$/.test(name)).sort();
+    expect(await map("const l = 'en'; import('./lang/' + l + '.json', { with: { type: 'json' } }); import(`./lang/${l}.css`, { with: { type: 'css' } });")).toEqual(['https://site.invalid/js/lang/en.css', 'https://site.invalid/js/lang/en.json']);
+    // Without that no import can take them, and they may be large.
+    expect(await map("const l = 'en'; import('./lang/' + l + '.js'); fetch('js/lang/' + l + '.json');")).toEqual([]);
+  });
+
   it('takes a style that a module imports', async () => {
     const { html, files } = await bundlePage('index.html', site({ 'index.html': '<script type="module" src="js/main.js"></script>', 'js/main.js': "import sheet from './card.css' with { type: 'css' };", 'js/card.css': '.a{color:red}' }));
     expect(files.sort()).toEqual(['index.html', 'js/card.css', 'js/main.js']);

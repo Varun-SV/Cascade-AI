@@ -414,7 +414,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
         const part = find(`${ref!}x`, base)?.slice(0, -1);
         if (part === undefined) continue;
         // What the user gave has to be named in full.
-        for (const { path } of source.files) if (path.startsWith(part) && /^[^/]*\.m?js$/i.test(path.slice(part.length)) && isOwn(path) && !isGiven(path)) asked.add(path);
+        for (const { path } of source.files) if (path.startsWith(part) && /^[^/]*\.(m?js|json|css)$/i.test(path.slice(part.length)) && isOwn(path) && !isGiven(path)) asked.add(path);
       }
     }
     // One may stand within another: import(new URL('./a.js', import.meta.url)). So what goes around that is put in at two places, and nothing is copied.
@@ -628,6 +628,11 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   const inData: Array<ReturnType<typeof namedBy>> = [];
   const byData = (path: string): boolean => inData.some((one) => one.exactly(path));
   const rest = new Set(near.filter((p) => isData(p) || isList(p)));
+  // Names put together, as for the languages of a page: fetch('lang/' + language + '.json'). Then all that lies right in that folder may be meant.
+  const byParts = (code: string): ((path: string) => boolean) => {
+    const parts = [...new Set([...code.matchAll(/(["'`])([^"'`\\\n$]{1,300}\/)(?:\1|\$\{)/g)].slice(0, MAX_NAMES).map((m) => find(`${m[2]!}x`, entry)?.slice(0, -1)))].filter(Boolean) as string[];
+    return (path) => !isGiven(path) && parts.some((part) => path.startsWith(part) && !path.includes('/', part.length));
+  };
   const follow = async (code: string): Promise<boolean> => {
     if (!code.trim()) return false;
     const before = rest.size;
@@ -640,7 +645,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       if (path.replace(/[^/]*$/, '') !== entry.replace(/[^/]*$/, '')) inData.push(namedBy(text, path));
     };
     const [site, inCode] = [namedBy(`${itself}\n${code}`, entry), namedBy(code, entry)];
-    for (const path of rest) if (asked.has(path) || (isData(path) ? site.file(path) || (!isGiven(path) && site.folder(path) && called(path, code)) : inCode.exactly(path))) await take(path);
+    const within = byParts(code);
+    for (const path of rest) if (asked.has(path) || (isData(path) ? site.file(path) || within(path) || (!isGiven(path) && site.folder(path) && called(path, code)) : inCode.exactly(path))) await take(path);
     for (let n = 0; n < inData.length; n++) for (const path of rest) if (inData[n]!.exactly(path)) await take(path);
     return rest.size < before;
   };
@@ -666,9 +672,10 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     if (await follow(js.join('\n'))) more = true;
     const words = js.join('\n');
     const by = namedBy(words, entry);
+    const within = byParts(words);
     for (const path of source.files.map((f) => f.path)) {
       if (!/\.m?js$/i.test(path) || path in assets || moduleName(path) in modules || !(isOwn(path) || isGiven(path))) continue;
-      if (!asked.has(path) && !by.exactly(path) && !byData(path) && (isGiven(path) || !by.folder(path) || !words.includes(path.split('/').pop()!))) continue;
+      if (!asked.has(path) && !by.exactly(path) && !byData(path) && !within(path) && (isGiven(path) || !by.folder(path) || !words.includes(path.split('/').pop()!))) continue;
       assets[path] = ''; // one of a circle finds it done
       assets[path] = put(dataUrl(new TextEncoder().encode(await wire(await textOf(path), path)), 'text/javascript'));
       more = true;
@@ -689,7 +696,8 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     const texts = `${itself}\n${code}\n${told.join('\n')}`;
     // Styles that a script puts in or changes for others, or takes out of a list.
     const inCode = namedBy(code, entry);
-    for (const path of near.filter((p) => extension(p) === 'css')) if (asked.has(path) || inCode.exactly(path) || byData(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
+    const within = byParts(code);
+    for (const path of near.filter((p) => extension(p) === 'css')) if (asked.has(path) || within(path) || inCode.exactly(path) || byData(path) || (!isGiven(path) && inCode.folder(path) && called(path, code))) assets[path] = await sheet(path);
     // With what the data name: often that is a list of the pictures.
     const all = namedBy(texts, entry);
     const pictures = near.filter(isPicture);
@@ -700,7 +708,9 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     if (collections.size || /<use\b|["'`]use["'`]|\.svg#/.test(texts.slice(itself.length))) for (const path of Object.keys(assets)) if (extension(path) === 'svg' && /\sid\s*=/.test(await textOf(path))) await collect(path);
     await settle();
     // Any other file by its own path: a 3D model, WebAssembly, whatever a script reads itself.
-    for (const path of near) if (!isPicture(path) && !isData(path) && !(path in assets) && !(moduleName(path) in modules) && !/\.(css|m?js)$/i.test(path) && (asked.has(path) || inCode.exactly(path) || byData(path))) assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream'));
+    const isOther = (path: string): boolean => !isPicture(path) && !isData(path) && !/\.(css|m?js)$/i.test(path);
+    const notMany = near.filter((p) => isOther(p) && within(p)).reduce((n, path) => n + (sizes.get(path) ?? 0), 0) <= ALL_PICTURES_BYTES;
+    for (const path of near) if (isOther(path) && !(path in assets) && !(moduleName(path) in modules) && (asked.has(path) || inCode.exactly(path) || byData(path) || (notMany && within(path)))) assets[path] = put(dataUrl(await bytesOf(path), MIME[extension(path)] ?? 'application/octet-stream'));
   }
 
   // A run may have copied or moved a file of the user's to where the site has its own. It stays theirs, so it goes
@@ -729,7 +739,10 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
   // Where names are made while it runs, each module is there by its address as well (harness.ts cascadeImport).
   const byAddress: Record<string, string> = {};
   if (loose) {
-    const all = [...Object.entries(modules).map(([name, url]) => [name.slice(moduleName('').length), url] as const), ...Object.entries(assets).filter(([path]) => /\.m?js$/i.test(path))];
+    // import(name, { with: { type: 'json' } })
+    const typed = /\bwith["'`]?\s*:/.test(code);
+    const all = [...Object.entries(modules).map(([name, url]) => [name.slice(moduleName('').length), url] as const), ...Object.entries(assets).filter(([path]) => /\.m?js$/i.test(path) || (typed && extension(path) === 'css')),
+      ...(typed ? Object.entries(data).filter(([path]) => extension(path) === 'json').map(([path, text]) => [path, dataUrl(new TextEncoder().encode(text), 'application/json')] as const) : [])];
     for (const [path, url] of all) byAddress[new URL(path.split('/').map((one) => one.replace(/[%?#]/g, encodeURIComponent)).join('/'), SITE).href] = put(url);
   }
   if (Object.keys(modules).length || Object.keys(imports).length || loose) {

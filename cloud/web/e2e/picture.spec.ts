@@ -299,14 +299,29 @@ test('a page goes on where the preview cannot give it all that a browser does', 
   await page.addScriptTag({ content: code });
   const look = (script: string) => page.evaluate(async (script) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[] }> } }).preview;
-    const files: Record<string, string> = { 'index.html': `<!doctype html><body><script type="module">${script}</script>`, 'card.css': 'body{margin:7px}', 'sw.js': '' };
+    const files: Record<string, string> = { 'index.html': `<!doctype html><body><script type="module">${script}</script>`, 'card.css': 'body{margin:7px}', 'sw.js': '', 'lang/en.json': '{"hello":"Hello"}', 'lang/en.css': 'body{padding:3px}' };
     const { title, problems } = await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, {});
     return { title, problems };
   }, script);
   expect(await look(`if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 import sheet from './card.css' with { type: 'css' };
 document.adoptedStyleSheets = [sheet];
-document.title = [getComputedStyle(document.body).margin, confirm('Delete it?'), prompt('Your name?', 'Ann')].join(' ')`)).toEqual({ title: '7px true Ann', problems: [] });
+document.title = getComputedStyle(document.body).margin`)).toEqual({ title: '7px', problems: [] });
+  // Nobody has said yes to anything, neither at the start nor on a click.
+  const asked = await look(`let done = 0;
+document.body.innerHTML = '<button>Delete</button>';
+const remove = () => { if (confirm('Delete it?')) done++; if (prompt('Your name?', 'Ann') !== null) done++; alert('Bye'); };
+remove(); document.querySelector('button').onclick = remove; document.querySelector('button').click();
+document.title = 'done: ' + done`);
+  expect(asked.title).toBe('done: 0');
+  expect(asked.problems).toEqual(['confirm(Delete it?), so it was answered with no.', 'prompt(Your name?), so it was answered with no.', 'alert(Bye).'].map((what) => expect.stringContaining(`The preview cannot show ${what} In a browser this works.`)));
+  // By names that are put together: data and styles, asked for and imported.
+  expect((await look(`const l = 'en-GB'.slice(0, 2);
+const asked = await (await fetch('lang/' + l + '.json')).json();
+const { default: data } = await import('./lang/' + l + '.json', { with: { type: 'json' } });
+const { default: sheet } = await import('./lang/' + l + '.css', { with: { type: 'css' } });
+document.adoptedStyleSheets = [sheet];
+console.error([asked.hello, data.hello, getComputedStyle(document.body).padding].join(' '))`)).problems).toEqual([expect.stringContaining('Hello Hello 3px')]);
   const { title, problems } = await look(`document.title = window.indexedDB ? 'kept' : 'not kept'`);
   expect(title).toBe('not kept');
   expect(problems).toEqual([expect.stringContaining('The preview has no database (IndexedDB)')]);
