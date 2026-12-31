@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { canonicalHost, checkPage, framePolicy, isHost, outerPage, readMessage } from './frame';
-import { KEPT_HERE } from './bundle';
-import { allowHosts, allowedHosts, forSnapshot, inIt, keep, withKept } from './hosts';
-import { pageFaults, pageNotes } from './notes';
+import { KEPT_HERE, allowHosts, allowedHosts, canonicalHost, checkPage, forSnapshot, framePolicy, inIt, isHost, keep, outerPage, pageFaults, pageNotes, readMessage, withKept } from '@cascade/preview';
 
 describe('what the frame may do', () => {
   it('keeps automatic button presses offline even when the user allowed a host for viewing', async () => {

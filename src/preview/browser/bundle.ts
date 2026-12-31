@@ -4,13 +4,14 @@
 
 // The build without eval and without WebAssembly: it only reads, and the app's own rules allow it.
 import { parse } from 'es-module-lexer/js';
-import type { SandboxFile } from '../sandbox/sandbox.js';
-import { isGiven } from '../../../../src/core/given-files.js';
+import { isGiven } from '../../core/given-files.js';
 import { inCircle, Modules, standIn, telling } from './circle.js';
-import { resolveRef, siteResolver } from '../../../../src/workspace/site-paths.js';
+import { resolveRef, siteResolver } from '../../workspace/site-paths.js';
 import { digest } from './digest.js';
 import { harness, type HarnessInput } from './harness.js';
 import { parsePage } from './parse.js';
+
+export interface SiteFile { path: string; size: number }
 
 /** The address a previewed page believes to be at. There is none: without it, its links would be the app's. */
 export const SITE = 'https://site.invalid/';
@@ -51,7 +52,7 @@ export interface SitePage {
 }
 
 export interface SiteSource {
-  files: readonly SandboxFile[];
+  files: readonly SiteFile[];
   /** Former locations for missing-file reports. Never used to read files. */
   former?: ReadonlySet<string>;
   read(path: string): Promise<Uint8Array>;
@@ -133,7 +134,7 @@ export function namedBy(words: string, entry: string): { exactly(path: string): 
 }
 
 /** Pages of the sandbox to show: what is a page, not what a package brought along. */
-export function sitePages(files: readonly SandboxFile[]): string[] {
+export function sitePages(files: readonly SiteFile[]): string[] {
   const depth = (p: string) => p.split('/').length;
   return files.map((f) => f.path)
     .filter((p) => /\.html?$/i.test(p) && isOwn(p))

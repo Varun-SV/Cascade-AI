@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { digest } from './digest';
-import { MAX_SITE_BYTES, SITE, aroundImport, bundlePage, candidates, pageFor, resolveRef, sitePages } from './bundle';
+import { digest } from '../../../../src/preview/browser/digest';
+import { MAX_SITE_BYTES, SITE, aroundImport, bundlePage, candidates, pageFor, resolveRef, sitePages } from '@cascade/preview';
 
 const site = (files: Record<string, string>) => ({
   files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })),

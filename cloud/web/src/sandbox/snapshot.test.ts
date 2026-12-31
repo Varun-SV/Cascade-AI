@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { digest } from '../preview/digest';
-import { allowHosts, keep } from '../preview/hosts';
+import { digest } from '../../../../src/preview/browser/digest';
+import { allowHosts, keep } from '@cascade/preview';
 import { MAX_SNAPSHOT_BYTES, SNAPSHOT_EDGE, encodeToFit, isPdf, sniffImage, snapshotFile, type Drawable, type SnapshotDeps } from './snapshot';
 import type { SandboxStatus } from './sandbox';
 

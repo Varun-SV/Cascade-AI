@@ -64,6 +64,7 @@ import { openRouterStatusText, signInOpenRouter, signOutOpenRouter } from '../co
 import { chatGptStatusText, signInChatGpt, signOutChatGpt, usesChatGptPlan } from '../commands/chatgpt.js';
 import type { BaseProvider } from '../../providers/base.js';
 import { getTheme } from '../themes/index.js';
+import { FolderPreview, pageIn, previewSaid } from '../preview.js';
 import { SlashCommandRegistry } from '../slash/index.js';
 import { computeAdaptiveLayoutMode, computeLiveAreaBudget, computeTranscriptRows, flattenTranscript, windowTranscript } from './layout.js';
 import { disableMouseReporting } from '../utils/terminal-input.js';
@@ -398,7 +399,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   const slashRef = useRef(new SlashCommandRegistry());
   const approvalResolverRef = useRef<((decision: { approved: boolean; always: boolean }) => void) | null>(null);
   const decisionLogRef = useRef<DecisionLogEntry[]>([]);
-  const sessionIdRef = useRef(randomUUID());
+  const sessionIdRef = useRef<string>(randomUUID());
   const startedAtRef = useRef(new Date().toISOString());
   const treeNodesRef = useRef<Map<string, FlatTreeNode>>(new Map());
   const nodeLogsRef = useRef<Map<string, string[]>>(new Map());
@@ -450,6 +451,10 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     reconfiguringRef.current = next.catch(() => undefined);
     return next;
   }, [config]);
+  /** What a click in the preview asks for goes behind what is typed already. */
+  const askFromPreview = useRef<(text: string) => string>(() => '');
+  askFromPreview.current = (text) => { setInput((now) => sanitizeTerminalInput(now.trim() ? `${now.trimEnd()} ${text}` : text)); return 'It is in your message in the terminal. Go on there.'; };
+  const previewRef = useRef(new FolderPreview(workspacePath, { onAsk: (text) => askFromPreview.current(text) }));
   const slashCommandRef = useRef<((text: string) => Promise<void>) | null>(null);
   // The live cascade view: what each node is doing, the node picked with ↑↓
   // (null follows the busiest), a clock for the run's timers.
@@ -801,6 +806,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       if (cloud) cloudMirrorRef.current = { client: cloud, convId: null };
     } catch { /* not signed in — CLI stays fully local */ }
     cascadeRef.current = new Cascade(config, workspacePath);
+    // A run can look at the web pages it makes, in the open preview or in a browser out of sight, and puts right what fails in them.
+    cascadeRef.current.setRemoteWorkspaceMedia(previewRef.current);
     cascadeRef.current.getRouter().setSpending(SpendLog.ofThisComputer().for());
     // Before anything can call a model: /plan, the session's title and runs alike.
     attachCostNotice(cascadeRef.current.getRouter(), config, dispatch);
@@ -817,6 +824,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       persistRuntimeSession('COMPLETED');
       // Close any MCP servers / telemetry the Cascade orchestrator opened so
       // we don't leak child processes when the REPL exits.
+      void previewRef.current.close().catch(() => { /* ignored on shutdown */ });
       cascadeRef.current?.close().catch(() => { /* ignored on shutdown */ });
       globalStoreRef.current?.close();
       store.close();
@@ -938,6 +946,12 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   }, [workspacePath, reloadConfig]);
 
   const handleSlashCommand = useCallback(async (trimmed: string) => {
+    const switchSession = (id: string) => {
+      if (id === sessionIdRef.current) return;
+      sessionIdRef.current = id;
+      // Old tabs hold the previous chat's host permissions, storage and way into its prompt.
+      void previewRef.current.close().catch(() => { /* already detached */ });
+    };
     const result = await slashRef.current.handle(trimmed, {
       sessionId: sessionIdRef.current,
       workspacePath,
@@ -1031,6 +1045,9 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         setSettingsView({ search: sub === 'push' ? 'upload this machine' : 'get my keys' });
         return 'Press Enter on it, then type your sync passphrase.';
       },
+      onPreview: async (page) => {
+        try { return previewSaid(await previewRef.current.open(pageIn(workspacePath, page))); } catch (err) { return err instanceof Error ? err.message : String(err); }
+      },
       onCheckpoints: async () => {
         await checkpointEndRef.current;
         return describeCheckpoints(checkpointsRef.current!.list());
@@ -1055,7 +1072,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         const newSessionId = randomUUID();
         try {
           store.branchSession(sessionIdRef.current, newSessionId);
-          sessionIdRef.current = newSessionId;
+          switchSession(newSessionId);
           const timestamp = new Date().toISOString();
           dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'assistant', content: `Branched session. New Session ID: ${newSessionId}`, timestamp, command: true } });
         } catch (err) { console.error(`Branching failed:`, err); }
@@ -1086,7 +1103,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       onResume: async (args) => {
         const snapshot = await loadSessionSnapshot(args, workspacePath);
         if (typeof snapshot === 'string') return snapshot;
-        hydrateResumeState(snapshot, { dispatch, treeNodesRef, nodeLogsRef, sessionIdRef, startedAtRef, setInputHistory, setHistoryIndex, setCurrentIdentityId, storeRef });
+        switchSession(snapshot.session.id);
+        hydrateResumeState(snapshot, { dispatch, treeNodesRef, nodeLogsRef, startedAtRef, setInputHistory, setHistoryIndex, setCurrentIdentityId, storeRef });
         sessionSavedRef.current = true;
         sessionCheckpointsRef.current = new Set();
         missedNoticeRef.current.forget();
@@ -2351,15 +2369,13 @@ function hydrateResumeState(snapshot: SessionResumeSnapshot, options: {
   dispatch: React.Dispatch<ReplAction>;
   treeNodesRef: React.MutableRefObject<Map<string, FlatTreeNode>>;
   nodeLogsRef: React.MutableRefObject<Map<string, string[]>>;
-  sessionIdRef: React.MutableRefObject<string>;
   startedAtRef: React.MutableRefObject<string>;
   setInputHistory: React.Dispatch<React.SetStateAction<string[]>>;
   setHistoryIndex: React.Dispatch<React.SetStateAction<number | null>>;
   setCurrentIdentityId: React.Dispatch<React.SetStateAction<string | undefined>>;
   storeRef: React.MutableRefObject<MemoryStore | null>;
 }) {
-  const { dispatch, treeNodesRef, nodeLogsRef, sessionIdRef, startedAtRef, setInputHistory, setHistoryIndex, setCurrentIdentityId, storeRef } = options;
-  sessionIdRef.current = snapshot.session.id;
+  const { dispatch, treeNodesRef, nodeLogsRef, startedAtRef, setInputHistory, setHistoryIndex, setCurrentIdentityId, storeRef } = options;
   startedAtRef.current = snapshot.session.createdAt;
   setInputHistory(snapshot.messages.filter((m) => m.role === 'user').map((m) => m.content));
   setHistoryIndex(null);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, ExternalLink, Globe, Maximize2, Minimize2, MousePointerClick, RotateCw, Smartphone } from 'lucide-react';
-import { SiteView, type SiteFiles } from '@cascade/preview/site.js';
+import { SiteView, type SiteFiles } from '@cascade/preview';
 import type { BrowserSandbox } from '@cascade/sandbox/sandbox.js';
 import { useSandboxKey } from '@cascade/sandbox/useSandboxKey.js';
 
@@ -21,7 +21,7 @@ interface Props {
 
 /**
  * A website, live: from a sandbox or the open folder. It runs in a frame that reaches neither the app nor
- * the network (cloud/web/src/preview, as on the website); the agents see the same page with view_image.
+ * the network (src/preview/browser, as on the website); the agents see the same page with view_image.
  */
 export function SiteCard({ source, version, start, full = false, working = false, onAsk, onShow }: Props) {
   const ask = useRef(onAsk);

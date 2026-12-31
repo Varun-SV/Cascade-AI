@@ -15,6 +15,7 @@ import { ConfigManager, hasUsableProvider } from '../config/index.js';
 import { installServerProxyHook } from './server-proxy.js';
 import { Repl } from './repl/index.js';
 import { initCommand } from './commands/init.js';
+import { previewCommand } from './commands/preview.js';
 import { doctorCommand } from './commands/doctor.js';
 import { editorCommand } from './commands/editor.js';
 import { indexCommand } from './commands/index-cmd.js';
@@ -249,6 +250,12 @@ program
   .action(async (dirPath: string | undefined, opts: { yes?: boolean }) => {
     await initCommand(dirPath ? workspaceOrExit(dirPath) : workspaceOrExit(), { yes: opts.yes });
   });
+
+program
+  .command('preview [page]')
+  .description('Show a website in this folder live in your browser, following every change')
+  .option('--no-open', 'Only print the address')
+  .action(async (page: string | undefined, opts: { open?: boolean }) => { await previewCommand(workspaceOrExit(), page, opts); });
 
 program
   .command('doctor')

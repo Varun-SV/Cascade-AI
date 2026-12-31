@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, ExternalLink, Globe, Maximize2, Minimize2, MousePointerClick, RotateCw, Smartphone } from 'lucide-react';
 import type { BrowserSandbox } from '../sandbox/sandbox.js';
-import { SiteView, type SiteFiles } from '../preview/site.js';
+import { SiteView, type SiteFiles } from '@cascade/preview';
 import { useSandboxKey } from '../sandbox/useSandboxKey.js';
 import { useBackStep } from '../lib/back.js';
 
@@ -20,7 +20,7 @@ const tool = 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-
 
 /**
  * The website a run is building in this tab's sandbox, live in the chat. It runs in a frame that
- * reaches neither the app nor the network (preview/frame.ts); the run sees the same page with view_image.
+ * reaches neither the app nor the network (src/preview/browser/frame.ts); the run sees the same page with view_image.
  */
 export default function SitePreview({ sandbox, version, working = false, onAsk }: Props) {
   const key = useSandboxKey(sandbox);

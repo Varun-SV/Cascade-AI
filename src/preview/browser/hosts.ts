@@ -1,7 +1,7 @@
 // The web addresses a user has let the pages of a sandbox load from. Kept with the sandbox, so
 // that the run sees the page as the user does, and gone with it.
 
-import { isGiven } from '../../../../src/core/given-files.js';
+import { isGiven } from '../../core/given-files.js';
 import { KEPT_HERE } from './bundle.js';
 import { canonicalHost } from './frame.js';
 import type { Kept } from './harness.js';

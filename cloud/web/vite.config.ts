@@ -49,12 +49,13 @@ const steering = path.resolve(
 
 // Staying at the end of an answer while it is written, shared with the desktop app.
 const follow = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/core/markdown/browser/follow.ts');
+const preview = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/preview/browser/index.ts');
 
 export default defineConfig({
   plugins: [react(), linuxVm()],
   worker: { format: 'es' },
   resolve: {
-    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/follow': follow, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/openrouter': openrouter, '@cascade/steering': steering },
+    alias: { '@cascade/documents': documents, '@cascade/markdown': markdown, '@cascade/follow': follow, '@cascade/preview': preview, '@cascade/speech': speech, '@cascade/key-pages': keyPages, '@cascade/openrouter': openrouter, '@cascade/steering': steering },
   },
   server: {
     port: 5173,

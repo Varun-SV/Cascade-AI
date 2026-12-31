@@ -1,7 +1,7 @@
 // The sandbox knows which files a command changed and whether a direct delete
 // removed an existing dependency or only a temporary file made in this run.
 import { isGiven } from '../../../../src/core/given-files.js';
-import { digest } from '../preview/digest.js';
+import { digest } from '../../../../src/preview/browser/digest.js';
 import type { BrowserSandbox } from './sandbox.js';
 import { normalizeSandboxPath } from './paths.js';
 

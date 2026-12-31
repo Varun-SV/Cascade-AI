@@ -25,7 +25,7 @@ const rest = () => new Promise((r) => { setTimeout(r, 5); });
 describe('reading a page', () => {
   it('has nobody parse before the frame has its rules, also not the second who asks', async () => {
     const { frames, parsed, load } = held();
-    const { parsePage } = await import('./parse');
+    const { parsePage } = await import('../../../../src/preview/browser/parse');
     const both = Promise.all([parsePage('<p>one'), parsePage('<p>two')]);
     await rest();
     expect(frames).toHaveLength(1);
@@ -46,7 +46,7 @@ describe('reading a page', () => {
   it('gives up on a frame that never opens, and tries anew the next time', async () => {
     const { frames, parsed, load } = held();
     vi.useFakeTimers();
-    const { parsePage } = await import('./parse');
+    const { parsePage } = await import('../../../../src/preview/browser/parse');
     const failed = Promise.allSettled([parsePage('<p>one'), parsePage('<p>two')]);
     await vi.advanceTimersByTimeAsync(10_000);
     expect((await failed).map((r) => r.status)).toEqual(['rejected', 'rejected']);
