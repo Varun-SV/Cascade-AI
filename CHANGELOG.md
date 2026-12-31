@@ -5,6 +5,12 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.9.1 - 2026-12-31
+
+### Fixed
+- The desktop app now renders saved HTML files from the open folder in chat and in **Code → Page**. In 1.9.0 the preview could stay blank even after a refresh.
+- Expanding a desktop preview now keeps the toolbar below the window controls, so **Back to the chat**, reload and phone view stay accessible.
+
 ## 1.9.0 - 2026-12-31
 
 If you run Cascade locally in VS Code, update the CLI to 1.9.0 or later with `cascade update`. Updating the extension leaves the CLI unchanged.

@@ -1,7 +1,7 @@
 /* The window's own parts: title strip, sidebar, chat, message box, the agents beside it.
    Colours, fonts and sizes come from the tokens in index.html. */
 
-.cx-win { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.cx-win { --title-height: max(38px, env(titlebar-area-height, 0px)); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 .cx-body { display: flex; flex: 1; min-height: 0; position: relative; }
 .cx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 
@@ -20,7 +20,7 @@
 .cx-chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 6px; background: var(--bg-raised); color: var(--text-muted); font-size: 11.5px; }
 
 /* ── Title strip: the window's own buttons are at its left (macOS) or right ── */
-.cx-title { display: flex; align-items: center; gap: 8px; height: 38px; flex-shrink: 0; background: var(--side); user-select: none; -webkit-app-region: drag; }
+.cx-title { display: flex; align-items: center; gap: 8px; height: var(--title-height); flex-shrink: 0; background: var(--side); user-select: none; -webkit-app-region: drag; }
 .cx-title b { font-size: 13.5px; font-weight: 620; letter-spacing: -0.02em; }
 
 /* ── Sidebar ── */
@@ -386,7 +386,7 @@
 .cx-site-wrong summary { cursor: pointer; }
 .cx-site-wrong summary svg { color: var(--warn); vertical-align: -2px; }
 .cx-site-wrong ul { margin: 6px 0; padding: 0; list-style: none; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.cx-site.is-large { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
+.cx-site.is-large { position: fixed; inset: var(--title-height) 0 0; z-index: 60; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
 .cx-site.is-full { display: flex; flex-direction: column; height: 100%; margin: 0; border: 0; border-radius: 0; }
 .cx-site.is-large > .cx-site-page, .cx-site.is-full > .cx-site-page { flex: 1; height: auto; min-height: 0; }
 .cx-changes { display: flex; flex: 1; flex-direction: column; min-height: 0; }

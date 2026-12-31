@@ -872,9 +872,18 @@ describe('the desktop window', () => {
     await card.getByTitle('Preview of site/about.html').waitFor();
     await inside(card).getByRole('heading', { name: 'About us' }).waitFor();
     await card.getByRole('button', { name: 'Larger' }).click();
-    await expect.poll(async () => (await card.boundingBox())?.height).toBe(900);
+    const back = card.getByRole('button', { name: 'Back to the chat' });
+    await back.waitFor();
+    const title = (await w.locator('.cx-title').boundingBox())!;
+    const top = title.y + title.height;
+    // The native buttons sit over the title strip, even above a fixed-position preview.
+    expect((await back.boundingBox())!.y).toBeGreaterThanOrEqual(top);
+    expect(await card.boundingBox()).toEqual({ x: 0, y: top, width: 1440, height: 900 - top });
     if (process.env.CAPTURE_DIR) await w.screenshot({ path: path.join(process.env.CAPTURE_DIR, 'app-site-large.png') });
+    await back.click();
+    await card.getByRole('button', { name: 'Larger' }).click();
     await w.keyboard.press('Escape');
+    await card.getByRole('button', { name: 'Larger' }).waitFor();
     if (process.env.CAPTURE_DIR) { await card.scrollIntoViewIfNeeded(); await w.waitForTimeout(300); await w.screenshot({ path: path.join(process.env.CAPTURE_DIR, 'app-site.png') }); }
     // It is this chat's: another one, which changed nothing, shows none.
     await openChat(w, 'Write release notes');
