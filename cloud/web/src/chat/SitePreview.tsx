@@ -12,6 +12,8 @@ interface Props {
   sandbox: Pick<BrowserSandbox, 'files' | 'read' | 'given' | 'life'> & Partial<Pick<BrowserSandbox, 'onStatus'>> | null;
   /** Changes when the run does something, so the page is made again. */
   version: unknown;
+  /** The run is still at work: it opens the page itself before it is done, and puts right what fails. */
+  working?: boolean;
   /** Puts words into the message box, for the user to go on with. */
   onAsk?: (text: string) => void;
 }
@@ -29,7 +31,7 @@ export default function SitePreview({ sandbox, ...more }: Props) {
   return sandbox && <Preview key={key} sandbox={sandbox} {...more} />;
 }
 
-function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Props['sandbox']> }) {
+function Preview({ sandbox, version, working = false, onAsk }: Props & { sandbox: NonNullable<Props['sandbox']> }) {
   const [pages, setPages] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
   const [made, setMade] = useState<{ same: string; srcdoc: string; page: string; missing: string[]; files: readonly string[]; own: readonly string[]; theirs: readonly string[]; parts: string[]; turn: number; life: number | undefined } | null>(null);
@@ -198,7 +200,8 @@ function Preview({ sandbox, version, onAsk }: Props & { sandbox: NonNullable<Pro
           <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0 font-mono text-[12px] text-ink-400">
             {wrong.map((w) => <li key={w} className="[overflow-wrap:anywhere]">{w}</li>)}
           </ul>
-          {onAsk && (
+          {working && <p className="m-0 mt-2">Cascade is still at work. Before it is done it opens the page itself and puts right what fails.</p>}
+          {onAsk && !working && (
             <button type="button" className="cz-chip mt-2" onClick={() => { setLarge(false); onAsk(`${made?.page ?? page} has these errors, please fix them:\n${wrong.slice(0, 10).map((w) => `- ${w}`).join('\n')}`); }}>
               Ask to fix it
             </button>

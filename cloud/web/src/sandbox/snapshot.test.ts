@@ -53,7 +53,7 @@ describe('snapshotFile', () => {
   const deps = (over: Partial<SnapshotDeps> = {}): SnapshotDeps => ({
     image: vi.fn(async () => drawable(800, 600, () => 500).d),
     pdfPage: vi.fn(async () => ({ page: drawable(1236, 1600, () => 2000).d, pages: 8 })),
-    webPage: vi.fn(async () => ({ picture: `data:image/png;base64,${btoa('png')}`, width: 1280, height: 1600, screen: 1, screens: 3, title: 'T', problems: ['ReferenceError: x'], blocked: [] })),
+    webPage: vi.fn(async () => ({ picture: `data:image/png;base64,${btoa('png')}`, width: 1280, height: 1600, screen: 1, screens: 3, title: 'T', problems: ['ReferenceError: x'], blocked: [], errors: ['ReferenceError: x'], needsServer: false })),
     ...over,
   });
 
@@ -81,6 +81,39 @@ describe('snapshotFile', () => {
     expect(snap).toMatchObject({ mime: 'image/jpeg', pages: 3 });
     expect(snap.notes).toContain('site/no.png');
     expect(snap.notes).toContain('ReferenceError: x');
+    expect(snap.faults).toEqual(['It uses site/no.png, which is not there.', 'ReferenceError: x']);
+    // Its buttons are pressed only where that is asked for.
+    await snapshotFile(sandbox({ 'a.html': text('<p>') }), { path: 'a.html', press: true }, d);
+    expect(vi.mocked(d.webPage).mock.calls[1]![1]).toEqual({ hosts: [], press: true, signal: expect.any(AbortSignal) as AbortSignal });
+  });
+
+  it('reports local resources that first fail on a click, once and only when absent', async () => {
+    const d = deps();
+    const check = d.webPage;
+    d.webPage = async (...args) => ({
+      ...await check(...args), errors: [],
+      failedResources: ['no.png?v=3', 'late%20file.js?v=2', 'bad.png', '/bad.png', 'blob:temporary', 'https://cdn.test/external.png'],
+    });
+    const snap = await snapshotFile(sandbox({
+      'site/index.html': new TextEncoder().encode('<img src="no.png">'), 'site/bad.png': bytes(PNG),
+    }), { path: 'site/index.html', press: true }, d);
+    expect(snap.faults).toEqual(['It uses site/no.png, which is not there.', 'It uses site/late file.js, which is not there.']);
+  });
+
+  it('reports a removed dependency under the nested site without reading it or shadowing a surviving copy', async () => {
+    const text = (value: string) => new TextEncoder().encode(value);
+    const page = { 'site/about.html': text('<script src="/app.js"></script>') };
+    const input = { path: 'site/about.html', press: true, changed: ['site/app.js'] };
+    const box = sandbox(page);
+    const result = await snapshotFile(box, input, deps());
+    expect(result.faults).toContain('It uses site/app.js, which is not there.');
+    expect(box.read.mock.calls).toEqual([['site/about.html']]);
+    const root = sandbox({ ...page, 'app.js': text('window.loaded = true') });
+    expect((await snapshotFile(root, input, deps())).faults).toEqual(['ReferenceError: x']);
+    expect(root.read.mock.calls).toEqual([['site/about.html'], ['app.js']]);
+    const nested = sandbox({ ...page, 'site/app.js': text('window.loaded = true') });
+    expect((await snapshotFile(nested, { ...input, changed: ['app.js'] }, deps())).faults).toEqual(['ReferenceError: x']);
+    expect(nested.read.mock.calls).toEqual([['site/about.html'], ['site/app.js']]);
   });
 
   it('opens each page with the hosts that the user allowed for what is in it, and is the same still', async () => {

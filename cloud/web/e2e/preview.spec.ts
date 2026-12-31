@@ -85,16 +85,22 @@ const now = new XMLHttpRequest(); now.open('GET', new URL('../data/shop.json', i
   'about.html': '<h1>About the bakery</h1><a href="/">Home</a><a href="about.html#top">Up</a><p style="height:3000px"></p><h2 id="team">Team</h2><p id="kept"></p><script>kept.textContent = [localStorage.x, sessionStorage.getItem("s"), document.cookie].join(" | "); localStorage.removeItem("x")</script>',
 };
 
-const answerTo = (steps: Say[]) => {
+/** `mend`: what it does once it is told what went wrong in its pages. */
+const answerTo = (steps: Say[], mend: Say[] = []) => {
   let at = 0;
-  return (last: string, tools: string[]): Say => {
+  let mended = 0;
+  return (last: string, tools: string[], all: string): Say => {
     if (tools.includes('echo')) return { name: 'echo', args: { text: 'ping' } };
     if (last.startsWith('Self-test')) return PASS;
+    if (last.startsWith('A team is working on a request')) return '{"wants": "another colour", "kind": "change", "for": []}';
     if (last.startsWith('Does this request need something to be run?')) return '{"use":"python","why":"To build the website"}';
+    if (all.includes('Its web pages were opened in a browser')) return tools.includes('file_write') && mended < mend.length ? mend[mended++]! : 'Put right.';
     if (tools.includes('file_write') && at < steps.length) return steps[at++]!;
     return 'The website is ready.';
   };
 };
+
+const write = (path: string, content: string) => ({ name: 'file_write', args: { path, content } });
 
 /** Signed in once for all of these: the server lets nobody sign in more than 20 times in a quarter of an hour. */
 let signedIn: Awaited<ReturnType<ReturnType<Page['context']>['cookies']>> | undefined;
@@ -214,6 +220,80 @@ test('a website is live in the chat, and the run hears what is wrong with it', a
     await expect(card.getByRole('button', { name: 'Larger' })).toBeVisible();
     if (process.env['CAPTURE_DIR']) { await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(400); await page.screenshot({ path: `${process.env['CAPTURE_DIR']}/preview.png` }); }
   } finally {
+    await model.close();
+  }
+});
+
+test('what goes wrong in a page is put right before the run is done, also what shows only on a click', async ({ page }) => {
+  test.setTimeout(120_000);
+  const broken = '<h1>Shop</h1><svg role="button" aria-label="Cart" width="20" height="20" onclick="cart()"></svg><button onclick="buy()">Buy</button><p id="n">none</p><script src="shop.js"></script>';
+  const model = await startModel(answerTo([write('index.html', broken)], [write('shop.js', 'function cart() { document.getElementById("n").textContent = "cart"; } function buy() { document.getElementById("n").textContent = "bought"; }')]));
+  try {
+    await start(page, model.url);
+    const reply = page.locator('[data-role="assistant"]').last();
+    await expect(reply).toContainText('The website is ready.', { timeout: 90_000 });
+    // It was told both, once: then the page was opened again and nothing was left.
+    // The answer is there already while its pages are opened.
+    const told = () => model.asked.filter((m) => m.includes('Its web pages were opened in a browser'));
+    await expect.poll(() => told().length, { timeout: 30_000 }).toBeGreaterThan(0);
+    expect(told()[0]).toContain('It uses shop.js, which is not there.');
+    expect(told()[0]).toContain('After a click on “Cart”: ReferenceError: cart is not defined');
+    expect(told()[0]).toContain('After a click on “Buy”: ReferenceError: buy is not defined');
+    await expect(page.getByLabel('Stop')).toHaveCount(0, { timeout: 30_000 });
+    await expect(reply).not.toContainText('works yet');
+    const card = page.getByRole('region', { name: 'Website preview' });
+    const site = card.frameLocator('iframe').frameLocator('iframe');
+    await site.getByRole('button', { name: 'Cart' }).click();
+    await expect(site.locator('#n')).toHaveText('cart');
+    await site.getByRole('button', { name: 'Buy' }).click();
+    await expect(site.locator('#n')).toHaveText('bought');
+    await expect(card.getByText('went wrong')).toHaveCount(0);
+  } finally {
+    await model.close();
+  }
+});
+
+test('what cannot be put right is told, after three tries and not without end', async ({ page }) => {
+  test.setTimeout(120_000);
+  const model = await startModel(answerTo([write('index.html', '<h1>Shop</h1><script>open.the.shop()</script>')]));
+  try {
+    await start(page, model.url);
+    const reply = page.locator('[data-role="assistant"]').last();
+    await expect(reply).toContainText('The website is ready.', { timeout: 90_000 });
+    await expect(reply).toContainText('Not everything in the web page works yet.', { timeout: 60_000 });
+    await expect(reply).toContainText('index.html');
+    const rounds = new Set(model.asked.filter((m) => m.includes('Its web pages were opened in a browser')).map((m) => m.includes('The last attempt did not change this')));
+    expect([...rounds]).toEqual([false, true]);
+  } finally {
+    await model.close();
+  }
+});
+
+test('a part can be pointed at while the run is still building, and the run hears of it', async ({ page }) => {
+  test.setTimeout(120_000);
+  let go!: () => void;
+  const held = new Promise<void>((r) => { go = r; });
+  const model = await startModel(answerTo([write('index.html', '<h1>Bakery</h1>'), write('about.html', '<h1>About</h1>')]),
+    (body) => (body.includes('"role":"tool"') && !body.includes('about.html') ? held : undefined));
+  try {
+    await start(page, model.url);
+    const card = page.getByRole('region', { name: 'Website preview' });
+    const site = card.frameLocator('iframe').frameLocator('iframe');
+    await expect(site.locator('h1')).toHaveText('Bakery', { timeout: 90_000 });
+    await card.getByRole('button', { name: 'Change a part' }).click();
+    await site.locator('h1').click();
+    const box = page.getByLabel('Message Cascade');
+    await expect(box).toHaveValue(/^In index\.html, change this part \(h1, “Bakery”\): $/);
+    await box.press('End');
+    await box.pressSequentially('make it green');
+    await box.press('Enter');
+    await expect(box).toHaveValue('');
+    go();
+    await expect(page.locator('[data-role="assistant"]').last()).toContainText('The website is ready.', { timeout: 60_000 });
+    // In the run that was going, not in one after it.
+    await expect.poll(() => model.bodies.some((b) => b.includes('make it green') && b.includes('"role":"tool"'))).toBe(true);
+  } finally {
+    go();
     await model.close();
   }
 });

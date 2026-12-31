@@ -75,12 +75,13 @@ export const outerPage = (html: string, hosts?: readonly string[], scripts = can
 export interface Drawn { picture: string; width: number; height: number; screen: number; screens: number; without?: string[] }
 export type PageMessage =
   | { t: 'loaded'; title: string }
-  | { t: 'problem'; kind: 'error' | 'console' | 'missing'; text: string }
+  | { t: 'problem'; kind: 'error' | 'syntax' | 'console' | 'missing' | 'server'; text: string; ref?: string; notice?: boolean }
   | { t: 'blocked'; host: string }
   | { t: 'link'; path: string; part: string }
   | { t: 'outside'; href: string }
   | { t: 'kept'; kept: Kept }
   | { t: 'picked'; selector: string; text: string }
+  | { t: 'tried'; id: number }
   | ({ t: 'drawn'; id: number } & (Drawn | { error: string }));
 
 const words = (v: unknown, most: number): v is string => typeof v === 'string' && v.length <= most;
@@ -110,7 +111,15 @@ export function readMessage(data: unknown): PageMessage | null {
   if (!m || typeof m !== 'object' || m['cascadePreview'] !== 1) return null;
   switch (m['t']) {
     case 'loaded': return words(m['title'], 200) ? { t: 'loaded', title: m['title'] } : null;
-    case 'problem': return (m['kind'] === 'error' || m['kind'] === 'console' || m['kind'] === 'missing') && words(m['text'], 500) ? { t: 'problem', kind: m['kind'], text: m['text'] } : null;
+    case 'problem': {
+      const kind = m['kind'];
+      if ((kind !== 'error' && kind !== 'syntax' && kind !== 'console' && kind !== 'missing' && kind !== 'server') || !words(m['text'], 500)) return null;
+      return {
+        t: 'problem', kind, text: m['text'],
+        ...(kind === 'missing' && words(m['ref'], 500) ? { ref: m['ref'] } : {}),
+        ...(kind === 'server' && m['notice'] === true ? { notice: true } : {}),
+      };
+    }
     case 'blocked': {
       const host = words(m['host'], 260) ? canonicalHost(m['host']) : null;
       return host ? { t: 'blocked', host } : null;
@@ -119,6 +128,7 @@ export function readMessage(data: unknown): PageMessage | null {
     case 'kept': { const kept = readKept(m); return kept && { t: 'kept', kept }; }
     case 'outside': return words(m['href'], 500) ? { t: 'outside', href: m['href'] } : null;
     case 'picked': return words(m['selector'], 300) && words(m['text'], 80) ? { t: 'picked', selector: m['selector'], text: m['text'] } : null;
+    case 'tried': return whole(m['id'], 1e9) ? { t: 'tried', id: m['id'] } : null;
     case 'drawn':
       if (!whole(m['id'], 1e9)) return null;
       if (words(m['error'], 1000)) return { t: 'drawn', id: m['id'], error: m['error'] };
@@ -145,12 +155,24 @@ export function listen(outer: HTMLIFrameElement, fn: (msg: PageMessage) => void)
   return () => window.removeEventListener('message', on);
 }
 
-export const tell = (outer: HTMLIFrameElement, msg: { t: 'pick' | 'unpick' } | { t: 'go'; part: string } | { t: 'draw'; id: number; screen?: number }): void => {
+export const tell = (outer: HTMLIFrameElement, msg: { t: 'pick' | 'unpick' } | { t: 'go'; part: string } | { t: 'try'; id: number } | { t: 'draw'; id: number; screen?: number }): void => {
   // It has no origin that could be named. What is said is no secret.
   inner(outer)?.postMessage({ cascadePreview: 1, ...msg }, '*');
 };
 
-export interface PageLook extends Drawn { title: string; problems: string[]; blocked: string[] }
+export interface PageLook extends Drawn {
+  title: string;
+  problems: string[];
+  blocked: string[];
+  /** Of the problems, the errors of its scripts. */
+  errors: string[];
+  /** Resource URLs to check against the site's file list, including after a click. */
+  failedResources?: string[];
+  /** Syntax errors reported for a script, separate from promise rejections. */
+  syntaxErrors?: string[];
+  /** It needs a server or another feature the preview cannot provide. */
+  needsServer: boolean;
+}
 
 /** How long a page has to load, and then to be drawn. */
 const LOAD_MS = 12_000;
@@ -158,8 +180,8 @@ const DRAW_MS = 12_000;
 /** After it has loaded: for what its scripts then build. */
 const SETTLE_MS = 700;
 
-/** Opens a page out of sight, waits until it stands, and takes a picture of one screen of it, and what went wrong. At `signal` it is gone at once. */
-export async function checkPage(html: string, opts: { width?: number; height?: number; screen?: number; hosts?: readonly string[]; signal?: AbortSignal } = {}): Promise<PageLook> {
+/** Opens a page out of sight, waits until it stands, and takes a picture of one screen of it, and what went wrong. `press`: also when its buttons are pressed. At `signal` it is gone at once. */
+export async function checkPage(html: string, opts: { width?: number; height?: number; screen?: number; hosts?: readonly string[]; press?: boolean; signal?: AbortSignal } = {}): Promise<PageLook> {
   opts.signal?.throwIfAborted();
   if (!canContain()) throw new Error('the browser is too old to run the page safely. Ask the user to update it, and go on without a look');
   const outer = document.createElement('iframe');
@@ -168,17 +190,31 @@ export async function checkPage(html: string, opts: { width?: number; height?: n
   outer.tabIndex = -1;
   // In view, so that the browser does not put its scripts to sleep, but not to be seen or clicked.
   outer.style.cssText = `position:fixed;left:0;top:0;width:${opts.width ?? 1280}px;height:${opts.height ?? 1600}px;max-width:none;border:0;opacity:0;pointer-events:none;z-index:-1`;
-  outer.srcdoc = outerPage(html.replace(/<head([^>]*)>/i, (head) => head + showAll()), opts.hosts);
+  // Permission to view a host does not authorize an automated click to send it a request.
+  outer.srcdoc = outerPage(html.replace(/<head([^>]*)>/i, (head) => head + showAll()), opts.press ? [] : opts.hosts);
   const problems = new Set<string>();
   const blocked = new Set<string>();
+  const errors = new Set<string>();
+  const failed = new Set<string>();
+  const syntaxErrors = new Set<string>();
+  let needsServer = false;
   let title = '';
   let loaded!: () => void;
   let drawn!: (d: Drawn | { error: string }) => void;
+  let tried!: () => void;
+  const isTried = new Promise<void>((r) => { tried = r; });
   const isLoaded = new Promise<void>((r) => { loaded = r; });
   const isDrawn = new Promise<Drawn | { error: string }>((r) => { drawn = r; });
   const quiet = listen(outer, (m) => {
     if (m.t === 'loaded') { title = m.title; loaded(); }
     if (m.t === 'problem' && problems.size < 20) problems.add(m.text);
+    if (m.t === 'problem' && (m.kind === 'error' || m.kind === 'syntax') && errors.size < 20) {
+      errors.add(m.text);
+      if (m.kind === 'syntax') syntaxErrors.add(m.text);
+    }
+    if (m.t === 'problem' && m.kind === 'missing' && m.ref && failed.size < 20) failed.add(m.ref);
+    if (m.t === 'problem' && m.kind === 'server' && !m.notice) needsServer = true;
+    if (m.t === 'tried') tried();
     if (m.t === 'blocked' && blocked.size < 20) blocked.add(m.host);
     if (m.t === 'drawn') drawn(m);
   });
@@ -195,7 +231,8 @@ export async function checkPage(html: string, opts: { width?: number; height?: n
     tell(outer, { t: 'draw', id: 1, ...(opts.screen ? { screen: opts.screen } : {}) });
     const got = await within(isDrawn, DRAW_MS, 'The page did not answer. One of its scripts may never come to an end.');
     if ('error' in got) throw new Error(got.error);
-    return { ...got, title, problems: [...problems], blocked: [...blocked] };
+    if (opts.press) { tell(outer, { t: 'try', id: 2 }); await within(isTried, DRAW_MS, 'The page did not answer once its buttons were pressed.').catch((e: Error) => { errors.add(e.message); }); }
+    return { ...got, title, problems: [...problems], blocked: [...blocked], errors: [...errors], syntaxErrors: [...syntaxErrors], failedResources: [...failed], needsServer };
   } finally {
     opts.signal?.removeEventListener('abort', stop!);
     timers.forEach(clearTimeout);

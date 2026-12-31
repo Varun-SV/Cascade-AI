@@ -10,8 +10,9 @@
 
 import type { MediaMirror } from '../tools/generate-media.js';
 import { loadSharp, type StoredImage, type WorkspaceImageReader } from '../media/report-images.js';
+import type { WebPages } from '../core/tiers/page-mend.js';
 import type { RemoteWorkspace } from './remote.js';
-import { MAX_INPUT_BYTES } from './protocol.js';
+import { MAX_INPUT_BYTES, readChanged } from './protocol.js';
 
 /** The most base64 a copy sends in one file_write, leaving room for the rest of the call. */
 const MAX_COPY_BASE64 = MAX_INPUT_BYTES - 64 * 1024;
@@ -61,7 +62,7 @@ function readSnapshot(text: string): Snapshot {
 /** A workspace's answer that means the file is not there: view_image then looks elsewhere. */
 const NOT_THERE = /no such file|not found|does not exist|ENOENT|FileNotFoundError/i;
 
-export function remoteWorkspaceMedia(remote: Pick<RemoteWorkspace, 'request'>): { mirror: MediaMirror; reader: WorkspaceImageReader } {
+export function remoteWorkspaceMedia(remote: Pick<RemoteWorkspace, 'request' | 'scriptCalled'>): { mirror: MediaMirror; reader: WorkspaceImageReader; pages: WebPages } {
   const mirror: MediaMirror = async (asset) => {
     if (!asset.mimeType.startsWith('image/')) return null;
     const fit = await fitForCopy(asset.data);
@@ -86,5 +87,20 @@ export function remoteWorkspaceMedia(remote: Pick<RemoteWorkspace, 'request'>): 
     return image;
   };
 
-  return { mirror, reader };
+  const strings = (value: unknown): string[] => {
+    if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) throw new Error('The browser returned an incomplete page check.');
+    return value;
+  };
+  const pages: WebPages = {
+    // Older tabs return an array of all existing pages. Only a change report is evidence.
+    scriptChanges: async (signal) => {
+      if (remote.scriptCalled === false) return [];
+      const report = JSON.parse(await remote.request('_pages', { scriptChanges: true }, signal)) as { changed?: unknown } | null;
+      return readChanged(report?.changed);
+    },
+    // The tab knows which pages use a changed file, and which pages a script may have created.
+    list: async (touched, signal) => strings(JSON.parse(await remote.request('_pages', { touched }, signal))),
+    check: async (path, signal) => strings((JSON.parse(await remote.request('_snapshot', { path, press: true }, signal)) as { faults?: unknown }).faults),
+  };
+  return { mirror, reader, pages };
 }

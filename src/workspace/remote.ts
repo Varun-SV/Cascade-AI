@@ -29,6 +29,8 @@ export type WorkspaceSocket = Pick<WebSocket, 'send' | 'close' | 'readyState'> &
 };
 
 export interface RemoteWorkspace {
+  /** Whether this connection sent a script or deletion that the sandbox may have tracked. */
+  readonly scriptCalled?: boolean;
   /** What the machine calls this workspace. Never its path. */
   readonly label: string;
   /** One per tool the user allowed. Register them in the run's registry. */
@@ -74,6 +76,7 @@ export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspa
     const waiters: ((call: { id: string; tool: string }) => void)[] = [];
     let over = false;
     let opened = false;
+    let scriptCalled = false;
     let finish!: (why: string) => void;
     const closed = new Promise<string>((r) => { finish = r; });
     const send = (frame: ServerRunFrame): void => { if (socket.readyState === OPEN) socket.send(JSON.stringify(frame)); };
@@ -102,6 +105,7 @@ export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspa
       const timer = setTimeout(() => { done(); send({ v: WORKSPACE_PROTOCOL, t: 'cancel', id }); reject(new Error(`${tool} took too long on the workspace and was cancelled.`)); }, callTimeoutMs);
       signal?.addEventListener('abort', onAbort, { once: true });
       pending.set(id, { tool, ...(worker ? { worker } : {}), resolve: (out) => { done(); resolve(out); }, reject: (e) => { done(); reject(e); } });
+      if (tool === 'shell' || tool === 'run_code' || tool === 'file_delete') scriptCalled = true;
       socket.send(body);
     });
 
@@ -114,6 +118,7 @@ export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspa
         opened = true;
         clearTimeout(readyTimer);
         resolveOpen({
+          get scriptCalled() { return scriptCalled; },
           label: f.label,
           tools: f.tools.map((d) => new RemoteWorkspaceTool(d, call, { ...(opts.where ? { where: opts.where } : {}), approved: opts.approved === true })),
           closed,

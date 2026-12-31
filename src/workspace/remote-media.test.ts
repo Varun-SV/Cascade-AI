@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import sharp from 'sharp';
 import { copyName, remoteWorkspaceMedia } from './remote-media.js';
+import { pageFaults } from '../core/tiers/page-mend.js';
 import { MAX_INPUT_BYTES } from './protocol.js';
 
 /** A workspace that records the calls made of it and answers from `answer`. */
@@ -74,6 +75,32 @@ describe('remoteWorkspaceMedia: the reader', () => {
     await expect(remoteWorkspaceMedia(failing.remote).reader('b.pdf', { page: 9 })).rejects.toThrow(/no page 9/);
     const odd = workspace(() => JSON.stringify({ mime: 'text/html', data: 'eA==', width: 1, height: 1 }));
     await expect(remoteWorkspaceMedia(odd.remote).reader('a.png', {})).rejects.toThrow(/not a picture/);
+  });
+});
+
+describe('remoteWorkspaceMedia: the pages a run changed', () => {
+  it('accepts only confirmed relative paths from a script change report', async () => {
+    const { remote, calls } = workspace(() => JSON.stringify({ changed: ['index.html', '../site.html', '/private.html', 3, 'contact.html'] }));
+    expect(await remoteWorkspaceMedia(remote).pages.scriptChanges?.()).toEqual(['index.html', 'contact.html']);
+    expect(calls).toEqual([{ tool: '_pages', input: { scriptChanges: true } }]);
+  });
+
+  it('never treats an older browser’s page listing as script changes', async () => {
+    const { remote } = workspace(() => JSON.stringify(['old.html']));
+    expect(await remoteWorkspaceMedia(remote).pages.scriptChanges?.()).toEqual([]);
+  });
+
+  it('asks the browser for the affected pages before applying the limit on checks', async () => {
+    const old = Array.from({ length: 8 }, (_, n) => `${n}.html`);
+    const { remote, calls } = workspace((tool, input) => tool === '_pages'
+      ? JSON.stringify(input['touched'] ?? [...old, 'z.html'])
+      : JSON.stringify({ faults: ['broken'] }));
+    const { pages } = remoteWorkspaceMedia(remote);
+    expect(await pageFaults(pages, ['z.html'])).toEqual([{ page: 'z.html', faults: ['broken'] }]);
+    expect(calls).toEqual([
+      { tool: '_pages', input: { touched: ['z.html'] } },
+      { tool: '_snapshot', input: { path: 'z.html', press: true } },
+    ]);
   });
 });
 

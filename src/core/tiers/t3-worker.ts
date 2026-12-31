@@ -953,8 +953,11 @@ export class T3Worker extends BaseTier implements Steerable {
     });
 
     const result = await this.untilAllRead(await this.attempt(assignment, () => this.runAgentLoop(systemPrompt, this.tools)));
-    // As the only worker: what it read is in its answer once that has passed its check.
-    if (this.isPresenter && result.status === 'COMPLETED') for (const { id } of this.changesHere()) this.router.getSteering?.()?.workedIn(id, WHOLE_RUN);
+    // A direct answer or a page repair has no manager to acknowledge its changes.
+    const steering = this.router.getSteering?.();
+    if (result.status === 'COMPLETED' && (this.isPresenter || steering?.isRoot(this))) {
+      for (const { id } of this.changesHere()) steering?.workedIn(id, WHOLE_RUN);
+    }
     return result;
   }
 

@@ -111,6 +111,21 @@ export class Steering {
     this.planned();
   }
 
+  /**
+   * The answer is in, but a browser check may call for another worker. Keep what was
+   * already read in the request. New changes wait for attach(), or go next if the
+   * page needs no repair. Nothing more should go to the tier that handed in.
+   */
+  beginPageCheck(): void {
+    this.close();
+    this.root = undefined;
+    this.over = false;
+  }
+
+  isRoot(worker: Steerable): boolean {
+    return this.root === worker;
+  }
+
   /** A message from the user, or a new course for one they sent before. */
   take(text: string, { id = randomUUID(), as }: SteerOptions = {}): SteerUpdate {
     const known = this.entries.find((e) => e.id === id);
@@ -246,7 +261,8 @@ export class Steering {
   }
 
   private async sort(entry: Entry, sure: boolean): Promise<void> {
-    const gone = () => this.over || !this.entries.includes(entry);
+    // A sort started before close() can return during a later page check.
+    const gone = () => this.over || entry.status === 'next' || !this.entries.includes(entry);
     if (gone()) return;
     let parts = this.root?.workParts() ?? [];
     let route = await this.route(entry, parts, sure);

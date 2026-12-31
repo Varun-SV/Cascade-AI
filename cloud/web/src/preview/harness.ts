@@ -49,13 +49,23 @@ function run(input: HarnessInput): void {
     try { return v instanceof Error ? `${v.name}: ${v.message}` : typeof v === 'string' ? v : JSON.stringify(v) ?? String(v); } catch { return String(v); }
   };
   let told = 0;
-  const problem = (kind: string, what: string): void => { if (told++ < 50) say({ t: 'problem', kind, text: what.slice(0, 500) }); };
+  /** What is being pressed, while the page is tried. */
+  let pressing = '';
+  const problem = (kind: string, what: string, detail?: { ref?: string; notice?: boolean }): void => {
+    if (told++ < 50) say({ t: 'problem', kind, text: `${pressing && `After a click on “${pressing}”: `}${what}`.slice(0, 500), ...detail });
+  };
   addEventListener('error', (e) => {
     const el = e.target as Element | null;
     if (el && el !== (window as unknown) && el.tagName) {
-      const src = el.getAttribute('src') ?? '';
-      if (src && !/^(https?:|\/\/|data:)/.test(src)) problem('missing', `${el.tagName.toLowerCase()} could not load ${src.slice(0, 200)}`);
-    } else problem('error', `${text(e.error ?? e.message)}${e.lineno ? ` (line ${e.lineno})` : ''}`);
+      const src = (el.getAttribute(el instanceof HTMLLinkElement ? 'href' : 'src') ?? '').trim();
+      const ref = src.startsWith(input.site) ? '/' + src.slice(input.site.length) : src;
+      if (ref && !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(ref)) problem('missing', `${el.tagName.toLowerCase()} could not load ${ref.slice(0, 200)}`, ref.length <= 500 ? { ref } : undefined);
+    } else {
+      // Promise rejections (including response.json()) arrive separately below.
+      // A JSON.parse in an XHR handler also reports a line, but in the parser.
+      const syntax = e.lineno && e.error instanceof SyntaxError && !/\n\s*at JSON\.parse\b/.test(e.error.stack ?? '');
+      problem(syntax ? 'syntax' : 'error', `${text(e.error ?? e.message)}${e.lineno ? ` (line ${e.lineno})` : ''}`);
+    }
   }, true);
   addEventListener('unhandledrejection', (e) => problem('error', text(e.reason)));
   const { error } = console;
@@ -74,14 +84,18 @@ function run(input: HarnessInput): void {
   try { delete (Navigator.prototype as unknown as { serviceWorker?: unknown }).serviceWorker; } catch { /* it stays as it is */ }
   for (const [name, what] of [['indexedDB', 'database (IndexedDB)'], ['caches', 'cache storage']] as const) {
     let told = false;
-    const get = (): undefined => { if (!told) { told = true; problem('error', `The preview has no ${what} for the page. In a browser this works.`); } };
+    const get = (): undefined => { if (!told) { told = true; problem('server', `The preview has no ${what} for the page. In a browser this works.`); } };
     try { Object.defineProperty(window, name, { get, configurable: true }); } catch { /* it stays as it is */ }
   }
   // No window comes up from within the preview. Nobody has said yes then, so the answer is no, and that is told once for each.
   for (const [name, answer] of [['confirm', false], ['prompt', null], ['alert', undefined]] as const) {
     let told = false;
     const ask = (what: unknown): unknown => {
-      if (!told) { told = true; problem('error', `The preview cannot show ${name}(${text(what ?? '').slice(0, 100)})${answer === undefined ? '' : ', so it was answered with no'}. In a browser this works.`); }
+      if (!told) {
+        told = true;
+        // alert returns undefined in a browser too. Its absence cannot explain a later script fault.
+        problem('server', `The preview cannot show ${name}(${text(what ?? '').slice(0, 100)})${answer === undefined ? '' : ', so it was answered with no'}. In a browser this works.`, { notice: name === 'alert' });
+      }
       return answer;
     };
     try { Object.defineProperty(window, name, { value: ask, configurable: true, writable: true }); } catch { /* it stays as it is, and shows nothing either */ }
@@ -266,7 +280,7 @@ function run(input: HarnessInput): void {
     await undefined;
     (init?.signal ?? made?.signal)?.throwIfAborted();
     const file = path === null ? undefined : fileOf(path);
-    if (!file) problem('missing', `fetch(${text(what)}): there is no such file, and no server in a preview`);
+    if (!file) problem('server', `fetch(${text(what)}): there is no such file, and no server in a preview`);
     const only = /^head$/i.test(init?.method ?? made?.method ?? '');
     return from(new Response(only ? null : file?.bytes ?? '', file ? { status: 200, statusText: 'OK', headers: { 'content-type': file.type, 'content-length': String(file.bytes.length) } } : { status: 404, statusText: 'Not Found' }), addressOf(path ?? '', asked));
   };
@@ -293,7 +307,7 @@ function run(input: HarnessInput): void {
       const answer = (): void => {
         if (own.get(this) !== mine) return; // given up, or used for another
         const file = fileOf(mine.path);
-        if (!file) problem('missing', `XMLHttpRequest(${mine.path}): there is no such file, and no server in a preview`);
+        if (!file) problem('server', `XMLHttpRequest(${mine.path}): there is no such file, and no server in a preview`);
         const bytes = (!mine.only && file?.bytes) || new Uint8Array();
         const words = new TextDecoder().decode(bytes);
         const kind = this.responseType;
@@ -572,12 +586,20 @@ function run(input: HarnessInput): void {
       graph.files = files;
       return files;
     };
+    // Preparing a worker and its nested entry points can visit the same cycle
+    // several times. Report each limitation once without hiding script errors.
+    const warned = new Set<string>();
+    const workerLimit = (message: string): void => {
+      if (warned.has(message)) return;
+      warned.add(message);
+      problem('server', message);
+    };
     let unable = false;
     /** One of a circle, with what it imports as that has to be from here (circle.ts Load). */
     const inRound = (name: string, within: readonly string[]): string | undefined => {
       const it = input.circles[name];
       const own = (one: string): string => one.replace(/^cascade-site\//, '');
-      if (it?.early.length) problem('error', `Modules of a worker import each other in a circle (${own(name)}). In the preview ${it.early.map(own).join(', ')} may start earlier than in a browser, and miss what others do first.`);
+      if (it?.early.length) workerLimit(`Modules of a worker import each other in a circle (${own(name)}). In the preview ${it.early.map(own).join(', ')} may start earlier than in a browser, and miss what others do first.`);
       return it && it.before + it.loads.map((one) => (within.includes(one.name) ? one.still : one.load)).join('') + it.code;
     };
     /** The code with an address for each module it names. `within` are those it is in the middle of. */
@@ -596,11 +618,12 @@ function run(input: HarnessInput): void {
           if (!circle) {
             // It could not be read, or there is too much of it.
             unable = true;
-            problem('error', `The preview cannot run a worker whose modules import each other in a circle (${name.replace(/^cascade-site\//, '')}). In a browser this works.`);
+            workerLimit(`The preview cannot run a worker whose modules import each other in a circle (${name.replace(/^cascade-site\//, '')}). In a browser this works.`);
             return quoted;
           }
           url = script(graph.owned, circle.standIn);
-          if (circle.changing.length) problem('error', `${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
+          // That is the preview's shortcoming and no fault of the page.
+          if (circle.changing.length) workerLimit(`${name.replace(/^cascade-site\//, '')} and other modules of a worker import each other in a circle, and it changes ${circle.changing.join(', ')} later. In the preview the others may see an old value. In a browser this works.`);
         } else {
           const text = inRound(name, [...within, name]) ?? new TextDecoder().decode(Uint8Array.from(atob(from[2]!), (c) => c.charCodeAt(0)));
           url = from[1] === 'text/javascript' ? script(graph.owned, linked(text, map, graph, [...within, name])) : resource(name, text, from[1]!);
@@ -1697,6 +1720,102 @@ function run(input: HarnessInput): void {
     return { picture: c.toDataURL('image/png'), width, height, full, without: without.slice(0, 20) };
   };
 
+  /** A click from code bypasses hit testing. First find a point a user could reach in this frame. */
+  const reachable = (el: Element): boolean => {
+    // From one tree out, a hit on a component's contents is a hit on its host.
+    const path: [Document | ShadowRoot, Element][] = [];
+    for (let target = el;;) {
+      if (target.matches(':disabled, [disabled]') || target.closest('[hidden], [inert], [aria-disabled="true" i], [aria-hidden="true" i]')) return false;
+      const tree = target.getRootNode();
+      if (tree === document) { path.push([document, target]); break; }
+      if (!(tree instanceof ShadowRoot)) return false;
+      path.push([tree, target]);
+      target = tree.host;
+    }
+    if (getComputedStyle(el).pointerEvents === 'none' || el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return false;
+    let box = el.getBoundingClientRect();
+    if (!box.width || !box.height) return false;
+    // A control can be in the window but outside its panel. Work outwards from it,
+    // moving only user-scrollable axes (scrollIntoView would move overflow:hidden too).
+    const above = (child: Element): Element | null => {
+      const parent = child.parentElement;
+      if (!parent) return (child.getRootNode() as ShadowRoot).host;
+      // assignedSlot hides slots in a closed component, even when they scroll with its contents.
+      const inside = insides.get(parent);
+      if (inside?.mode === 'closed') {
+        for (const slot of inside.querySelectorAll('slot')) if (slot.assignedElements().includes(child)) return slot;
+      }
+      return child.assignedSlot ?? parent;
+    };
+    for (let panel = above(el); panel && panel !== document.documentElement; panel = above(panel)) {
+      if (panel === document.scrollingElement) break;
+      const css = getComputedStyle(panel);
+      const y = /auto|scroll/.test(css.overflowY) && panel.scrollHeight > panel.clientHeight;
+      const x = /auto|scroll/.test(css.overflowX) && panel.scrollWidth > panel.clientWidth;
+      if (!y && !x) continue;
+      const rect = panel.getBoundingClientRect();
+      const top = rect.top + panel.clientTop, left = rect.left + panel.clientLeft;
+      const dy = y && (box.top < top || box.bottom > top + panel.clientHeight) ? box.top - top + (box.height - panel.clientHeight) / 2 : 0;
+      const dx = x && (box.left < left || box.right > left + panel.clientWidth) ? box.left - left + (box.width - panel.clientWidth) / 2 : 0;
+      if (!dy && !dx) continue;
+      panel.scrollBy({ behavior: 'instant', top: dy, left: dx });
+      box = el.getBoundingClientRect();
+    }
+    const down = box.bottom <= 0 || box.top >= innerHeight;
+    const across = box.right <= 0 || box.left >= innerWidth;
+    if (down || across) {
+      // The page itself can have scrolling disabled too.
+      const root = getComputedStyle(document.documentElement);
+      const viewport = root.overflow === 'visible' ? getComputedStyle(document.body) : root;
+      if ((down && /hidden|clip/.test(viewport.overflowY)) || (across && /hidden|clip/.test(viewport.overflowX))) return false;
+      scrollBy({ behavior: 'instant', top: down ? box.top + (box.height - innerHeight) / 2 : 0, left: across ? box.left + (box.width - innerWidth) / 2 : 0 });
+    }
+    for (const rect of el.getClientRects()) {
+      const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+      const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+      if (left >= right || top >= bottom) continue;
+      // A label or icon inside the control can receive the click. Try the sides
+      // too, since an overlay may cover only the middle.
+      for (const [x, y] of [[.5, .5], [.15, .15], [.85, .15], [.15, .85], [.85, .85]] as const) {
+        const px = left + x * (right - left), py = top + y * (bottom - top);
+        if (path.every(([tree, target]) => {
+          const hit = tree.elementFromPoint(px, py);
+          return target === el ? el.contains(hit) : hit === target;
+        })) return true;
+      }
+    }
+    return false;
+  };
+  /** Presses each button once, so that what fails only then shows. Nothing it does can leave the frame. */
+  const press = async (): Promise<number> => {
+    const seen = new Set<Element>();
+    const end = performance.now() + 4000;
+    const find = (tree: Document | ShadowRoot): Element | undefined => {
+      const walk = document.createTreeWalker(tree, NodeFilter.SHOW_ELEMENT);
+      for (let el = walk.nextNode(); el instanceof Element; el = walk.nextNode()) {
+        if (!seen.has(el) && el.matches('button, [role=button], [onclick], input[type=button], input[type=submit], summary') && reachable(el)) return el;
+        const inside = insides.get(el) ?? el.shadowRoot;
+        if (inside) {
+          const next = find(inside);
+          if (next) return next;
+        }
+      }
+    };
+    // Asked for anew each time: one can bring up others.
+    for (let next: Element | undefined; seen.size < 40 && performance.now() < end; seen.add(next)) {
+      next = find(document);
+      if (!next) break;
+      pressing = (next.getAttribute('aria-label') || next.textContent || (next as HTMLInputElement).value || next.id || next.tagName).replace(/\s+/g, ' ').trim().slice(0, 40);
+      // SVG controls can handle a click but have no HTMLElement.click() method.
+      if (next instanceof HTMLElement) HTMLElement.prototype.click.call(next);
+      else next.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window }));
+      await wait(40);
+    }
+    await wait(300);
+    pressing = '';
+    return seen.size;
+  };
+
   addEventListener('message', (e) => {
     if (e.source !== app) return;
     const ask = e.data as { cascadePreview?: number; t?: string; id?: number; screen?: number; part?: string };
@@ -1704,6 +1823,7 @@ function run(input: HarnessInput): void {
     if (ask.t === 'go') follow(encodeURIComponent(String(ask.part)), 'instant');
     if (ask.t === 'pick') { picking = true; }
     if (ask.t === 'unpick') { picking = false; unmark(); }
+    if (ask.t === 'try') void press().then((count) => say({ t: 'tried', id: ask.id, count }));
     if (ask.t === 'draw') {
       const full = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
       const screens = Math.max(1, Math.ceil((full - 8) / innerHeight));

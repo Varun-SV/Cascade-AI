@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { openRemoteWorkspace, type RemoteWorkspaceOptions, type WorkspaceSocket } from './remote.js';
+import { remoteWorkspaceMedia } from './remote-media.js';
 
 /** A workspace connection whose other end says ready at once, with one tool. */
-function readySocket(): WorkspaceSocket {
+function readySocket(answer?: (tool: string) => string): WorkspaceSocket {
   const handlers: Record<string, Array<(raw?: unknown) => void>> = {};
   const socket = {
     readyState: 1,
-    send: () => undefined,
+    send: (raw: string) => {
+      if (!answer) return;
+      const { id, tool } = JSON.parse(raw);
+      const reply = JSON.stringify({ v: 1, t: 'result', id, ok: true, output: answer(tool) });
+      for (const fn of handlers['message'] ?? []) fn(reply);
+    },
     close: () => undefined,
     on(event: string, fn: (raw?: unknown) => void) { (handlers[event] ??= []).push(fn); return socket; },
   };
@@ -25,6 +31,37 @@ async function toolWith(opts: RemoteWorkspaceOptions) {
 }
 
 describe('where a remote workspace runs, and whether its calls need approval', () => {
+  it.each(['run_code', 'shell'])('asks for script changes only after a %s call, even on a nonzero exit', async (script) => {
+    const calls: string[] = [];
+    const ws = await openRemoteWorkspace(readySocket((tool) => {
+      calls.push(tool);
+      return tool === '_pages' ? '{"changed":["index.html"]}' : 'Exit 1: failed after writing';
+    }));
+    try {
+      const { pages } = remoteWorkspaceMedia(ws);
+      await ws.request('file_write', { path: 'sales.csv', content: '42' });
+      expect(await pages.scriptChanges?.()).toEqual([]);
+      expect(calls).toEqual(['file_write']);
+      await ws.request(script, {});
+      expect(await pages.scriptChanges?.()).toEqual(['index.html']);
+      expect(calls).toEqual(['file_write', script, '_pages']);
+    } finally { ws.close(); }
+  });
+
+  it('asks for removed dependencies after file_delete even when no script ran', async () => {
+    const calls: string[] = [];
+    const ws = await openRemoteWorkspace(readySocket((tool) => {
+      calls.push(tool);
+      return tool === '_pages' ? '{"changed":["assets/app.js"]}' : 'Deleted assets/app.js';
+    }));
+    try {
+      const { pages } = remoteWorkspaceMedia(ws);
+      await ws.request('file_delete', { path: 'assets/app.js' });
+      expect(await pages.scriptChanges?.()).toEqual(['assets/app.js']);
+      expect(calls).toEqual(['file_delete', '_pages']);
+    } finally { ws.close(); }
+  });
+
   it('a folder on the user\'s computer: described as their machine, and its calls are asked about as before', async () => {
     const tool = await toolWith({});
     expect(tool.description).toContain("Runs in the user's workspace on their own machine.");
