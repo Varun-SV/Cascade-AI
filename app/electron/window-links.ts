@@ -7,7 +7,12 @@ export const appPage = (isDev: boolean): string => (isDev ? 'http://localhost:51
 
 /** What becomes of an address: shown here, opened in the person's browser, or neither. */
 export function linkLeads(url: string, page: string): 'here' | 'browser' | 'nowhere' {
-  if (url.startsWith(page)) return 'here';
+  // A relative link in a message also starts with the app's address. Loading
+  // it as a renderer resource replaces the entire chat with an error page.
+  if (url.startsWith(page)) {
+    const document = url.slice(page.length).split('#', 1)[0];
+    return document === '' || document === 'index.html' ? 'here' : 'nowhere';
+  }
   let to: URL;
   try { to = new URL(url); } catch { return 'nowhere'; }
   return ['https:', 'http:', 'mailto:'].includes(to.protocol) ? 'browser' : 'nowhere';

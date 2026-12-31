@@ -30,7 +30,7 @@ import { folderProblem, startingFolder } from './workspace-folder';
 import { createFolderSwitch, whyNotUnderATask } from './folder-switch';
 import { RUNNER_ORIGIN, RUNNER_SCHEME, hasRunner, leavesRunner, serveRunner } from './python-runner';
 import { appPage, keepOnPage } from './window-links';
-import { insideWorkspace, isRunnable, readPicture } from './file-access';
+import { chatFile, insideWorkspace, isRunnable, readPicture } from './file-access';
 import { registerBrowserHandlers, readCurrentPage, actOnCurrentPage, setAgentControlEnabled, resumeAgentControl, agentRunEnded, agentActorEnded, setApprovalWaitCeiling, setLifecycleReleaseWired, approvalWaitCeilingFor } from './browser';
 
 const isDev = process.env.ELECTRON_DEV === '1';
@@ -518,6 +518,8 @@ function registerIPC(): void {
   // process build cannot import from app/src), so fileInfo returns the first
   // bytes for it to sniff.
   const inWorkspace = (filePath: string) => insideWorkspace(getWorkspacePath(), filePath);
+  ipcMain.handle('fs:chatFile', (_e, folder: string, href: unknown) =>
+    folder && folder === workspaceInUse && typeof href === 'string' ? chatFile(folder, href) : null);
   ipcMain.handle('fs:fileInfo', async (_e, filePath: string) => {
     const { open, stat } = require('node:fs/promises');
     const size: number = (await stat(filePath)).size;

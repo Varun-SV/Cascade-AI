@@ -392,6 +392,7 @@ contextBridge.exposeInMainWorld('cascade', {
     delete: (targetPath: string) => ipcRenderer.invoke('fs:delete', targetPath) as Promise<{ ok: boolean }>,
     search: (root: string, query: string) => ipcRenderer.invoke('fs:search', root, query) as Promise<Array<{ file: string; line: number; text: string }>>,
     fileInfo: (filePath: string) => ipcRenderer.invoke('fs:fileInfo', filePath) as Promise<{ size: number; head: Uint8Array }>,
+    chatFile: (folder: string, href: string) => ipcRenderer.invoke('fs:chatFile', folder, href) as Promise<string | null>,
     readPicture: (filePath: string) => ipcRenderer.invoke('fs:readPicture', filePath) as Promise<string | null>,
     readFileDataUrl: (filePath: string, mime: string) => ipcRenderer.invoke('fs:readFileDataUrl', filePath, mime) as Promise<{ ok: true; url: string } | { ok: false; error: string; limit?: number }>,
     openPath: (filePath: string) => ipcRenderer.invoke('fs:openPath', filePath) as Promise<{ ok: boolean; error?: string }>,
