@@ -119,6 +119,21 @@ export default defineConfig([
     },
   },
 
+  // ── The page of `cascade preview` ────────────────────────────────────────────
+  // Browser code, given out by the terminal's own small server (src/preview/serve.ts).
+  {
+    entry: { 'preview-page': 'src/preview/browser/served.ts' },
+    format: ['iife'],
+    platform: 'browser',
+    dts: false,
+    clean: false,
+    sourcemap: false,
+    splitting: false,
+    minify: true,
+    target: 'es2022',
+    noExternal: [/.*/],
+  },
+
   // ── Dictation's speech worker ───────────────────────────────────────────────
   // Forked by path (src/cli/dictation/index.ts). The ONNX runtime is bundled in and
   // only the one WebAssembly build it uses is copied beside it: the npm package

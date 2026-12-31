@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { digest } from '../preview/digest';
+import { digest } from '../../../../src/preview/browser/digest';
 import { createPythonSandbox, type WorkerLike } from './sandbox';
 
 /** A worker that boots and answers calls by script; `hang` never answers that tool. */

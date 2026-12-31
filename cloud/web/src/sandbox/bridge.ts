@@ -10,7 +10,7 @@ import type { BrowserSandbox, SandboxRuntime } from './sandbox.js';
 import { snapshotFile, type SnapshotDeps } from './snapshot.js';
 import { normalizeSandboxPath } from './paths.js';
 import { scriptChanges } from './scriptChanges.js';
-import { sitePages } from '../preview/bundle.js';
+import { sitePages } from '@cascade/preview';
 import { includeAssetPages, MOST_SITE_READS, pageReferences } from '../../../../src/workspace/site-paths.js';
 
 export interface SandboxSocket {

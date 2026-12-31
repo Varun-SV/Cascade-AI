@@ -4,7 +4,7 @@
 
 _cascade_completions() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local commands="init doctor update dashboard run --help --version"
+  local commands="init doctor update dashboard preview run --help --version"
   local flags="--prompt --theme --workspace --no-color"
   local themes="cascade dark light dracula nord solarized"
 

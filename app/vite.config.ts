@@ -16,7 +16,7 @@ export default defineConfig({
       '@cascade/key-pages': resolve(__dirname, '../src/providers/key-pages.ts'),
       // The sandboxes a run can work in instead of on this computer: the website's.
       '@cascade/sandbox': resolve(__dirname, '../cloud/web/src/sandbox'),
-      '@cascade/preview': resolve(__dirname, '../cloud/web/src/preview'),
+      '@cascade/preview': resolve(__dirname, '../src/preview/browser/index.ts'),
       '@cascade/steering': resolve(__dirname, '../src/core/steering/standing.ts'),
     },
   },

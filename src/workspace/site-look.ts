@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────
 //
 //  view_image on an .html file needs a browser. The app's window is one: it is asked with
-//  `site:look`, puts the page together (cloud/web/src/preview), draws it, and answers with
+//  `site:look`, puts the page together (src/preview/browser), draws it, and answers with
 //  `site:looked`, the answer a browser sandbox gives to `_snapshot`.
 //
 //  The window reads the page's files from here, under the look's id: what the run itself may
@@ -18,7 +18,7 @@ import type { WebPages } from '../core/tiers/page-mend.js';
 import { mayReportMissing, readSiteFile, siteFiles, type MayRead } from './site-files.js';
 import { includeAssetPages, MOST_SITE_READS, pageReferences } from './site-paths.js';
 
-/** Loading and drawing take the window up to 25 s (LOAD_MS and DRAW_MS in preview/frame.ts). */
+/** Loading and drawing take the window up to 25 s (LOAD_MS and DRAW_MS in preview/browser/frame.ts). */
 const LOOK_TIMEOUT_MS = 40_000;
 
 interface Look { root: string; mayRead: MayRead; isOffline: () => boolean }

@@ -10,7 +10,7 @@ import { build, type Rollup } from 'vite';
  * What the agents see of a page is a copy, drawn as a picture. Each of these pages has to look in it exactly like
  * another one that says the same in the plainest way, and unlike one that does not.
  */
-const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '../src/preview');
+const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '../../../src/preview/browser');
 
 const DOT = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle r="40" fill="green"/></svg>';
 const row = (n: number): string => `<div style="height:30px;background:${n % 2 ? '#c33' : '#36c'};color:#fff">Line ${n}</div>`;
@@ -201,7 +201,7 @@ test('files named only by a click reach the repair check', async ({ page }) => {
   await page.goto('http://pictures.test/');
   await page.addScriptTag({ content: code });
   const result = await page.evaluate(async () => {
-    const { bundlePage, checkPage } = (window as unknown as { preview: typeof import('../src/preview/bundle') & typeof import('../src/preview/frame') }).preview;
+    const { bundlePage, checkPage } = (window as unknown as { preview: typeof import('../../../src/preview/browser/bundle') & typeof import('../../../src/preview/browser/frame') }).preview;
     const source = `<button>Open</button><script>
       document.querySelector('button').onclick = () => {
         for (const tag of ['img', 'script']) {
@@ -227,7 +227,7 @@ test('repair presses only controls a user can reach, including SVG and below the
   await page.goto('http://pictures.test/');
   await page.addScriptTag({ content: code });
   const errors = (source: string) => page.evaluate(async (source) => {
-    const { bundlePage, checkPage } = (window as unknown as { preview: typeof import('../src/preview/bundle') & typeof import('../src/preview/frame') }).preview;
+    const { bundlePage, checkPage } = (window as unknown as { preview: typeof import('../../../src/preview/browser/bundle') & typeof import('../../../src/preview/browser/frame') }).preview;
     const { html } = await bundlePage('index.html', {
       files: [{ path: 'index.html', size: source.length }], read: async () => new TextEncoder().encode(source),
     });

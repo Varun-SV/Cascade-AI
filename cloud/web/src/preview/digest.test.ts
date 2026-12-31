@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { digest, plainDigest } from './digest';
+import { digest, plainDigest } from '../../../../src/preview/browser/digest';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 

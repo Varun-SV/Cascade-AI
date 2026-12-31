@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inCircle, Modules, standIn, telling } from './circle';
+import { inCircle, Modules, standIn, telling } from '../../../../src/preview/browser/circle';
 
 const all = (texts: Record<string, string>) => new Map(Object.entries(texts).map(([name, text]) => [`cascade-site/${name}`, text]));
 

@@ -2,7 +2,7 @@
 //  Cascade AI — The files of a website in a folder on this computer, for its preview
 // ─────────────────────────────────────────────
 //
-//  The preview (cloud/web/src/preview) puts a page together from the files it names. Nobody
+//  The preview (src/preview/browser) puts a page together from the files it names. Nobody
 //  opened these files: a page did, by being looked at. So they are only ever ordinary files
 //  inside the folder, links followed first, and nothing hidden: no .env, no .git.
 

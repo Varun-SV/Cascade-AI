@@ -9,6 +9,7 @@ complete -c cascade -n '__fish_use_subcommand' -a init      -d 'Initialize Casca
 complete -c cascade -n '__fish_use_subcommand' -a doctor    -d 'Check system configuration'
 complete -c cascade -n '__fish_use_subcommand' -a update    -d 'Update to latest version'
 complete -c cascade -n '__fish_use_subcommand' -a dashboard -d 'Launch the web dashboard'
+complete -c cascade -n '__fish_use_subcommand' -a preview -d 'Show a website in this folder live in your browser'
 complete -c cascade -n '__fish_use_subcommand' -a run       -d 'Run a single prompt and exit'
 
 # Flags

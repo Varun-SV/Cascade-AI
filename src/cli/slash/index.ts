@@ -32,6 +32,8 @@ export interface SlashCommandContext {
   onSync: (args: string[]) => Promise<string> | string;
   /** Lists the runs that can be undone. */
   onCheckpoints: () => Promise<string> | string;
+  /** Opens the live preview of a website in the folder, at this page if one is named. */
+  onPreview: (page: string) => Promise<string> | string;
   /** Says something to the task that is running: a change to it, or what comes after it. */
   onSteer: (args: string[], as: 'change' | 'next') => string | Promise<string>;
   onBranch: () => Promise<void>;
@@ -241,6 +243,13 @@ export class SlashCommandRegistry {
       description: 'Undo the last run\'s changes to your files (/undo 3: the last three runs; --force: also files you changed since)',
       args: ['[n]', '[--force]'],
       handler: async (args, ctx) => ({ output: await ctx.onUndo(args), handled: true }),
+    });
+
+    this.register({
+      command: '/preview',
+      description: 'Show a website in this folder live in your browser; click a part of it to ask for a change',
+      args: ['[page.html]'],
+      handler: async (args, ctx) => ({ output: await ctx.onPreview(args.join(' ')), handled: true }),
     });
 
     this.register({

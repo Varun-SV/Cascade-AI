@@ -7,7 +7,7 @@
 // tab, so a follow-up message finds the files the last run left.
 
 import { isGiven } from '../../../../src/core/given-files.js';
-import { digest } from '../preview/digest.js';
+import { digest } from '../../../../src/preview/browser/digest.js';
 import { LINUX_SANDBOX_TOOLS, PYTHON_SANDBOX_TOOLS, type SandboxToolDefinition } from './tools.js';
 import { makeRunnerWorker } from './runnerFrame.js';
 export { PYODIDE_VERSION } from './pyodideVersion.js';

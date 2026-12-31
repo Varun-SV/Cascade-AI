@@ -22,6 +22,7 @@ _cascade() {
         'doctor:Check system configuration'
         'update:Update to the latest version'
         'dashboard:Launch the web dashboard'
+        'preview:Show a website in this folder live in your browser'
         'run:Run a single prompt and exit'
       )
       _describe 'cascade commands' commands

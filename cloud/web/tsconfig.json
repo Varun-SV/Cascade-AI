@@ -17,6 +17,7 @@
     "paths": {
       "@cascade/documents": ["../../src/core/documents/index.ts"],
       "@cascade/markdown": ["../../src/core/markdown/index.ts"],
+      "@cascade/preview": ["../../src/preview/browser/index.ts"],
       "@cascade/follow": ["../../src/core/markdown/browser/follow.ts"],
       "@cascade/speech": ["../../src/core/speech/browser/index.ts"],
       "@cascade/key-pages": ["../../src/providers/key-pages.ts"],
@@ -24,6 +25,6 @@
       "@cascade/steering": ["../../src/core/steering/standing.ts"]
     }
   },
-  "include": ["src", "runner"],
+  "include": ["src", "runner", "../../src/preview/browser"],
   "exclude": ["e2e", "node_modules", "dist"]
 }

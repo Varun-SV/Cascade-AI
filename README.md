@@ -662,6 +662,7 @@ cascade sessions [show|branch|rm|rename|delete]   Manage cloud chats
 cascade relay pair|serve|devices|forget           Serve your browser to cloud runs
 cascade workspace serve [folder] | status          Serve a folder to cloud runs, asking here first
 cascade dashboard [-p <port>]        Local web dashboard
+cascade preview [page.html]          A website in this folder, live in your browser
 cascade telemetry [on|off|status]    Anonymous usage telemetry (off by default)
 cascade update                       Update to the latest version
 ```

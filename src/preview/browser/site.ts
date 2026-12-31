@@ -1,14 +1,13 @@
 // A website's preview without its looks: which pages there are, the one on show, and what it says.
 // The website, the desktop app and the others that show one draw it their own way.
 
-import { bundlePage, pageFor, sitePages, type SiteSource } from './bundle.js';
+import { bundlePage, pageFor, sitePages, type SiteFile, type SiteSource } from './bundle.js';
 import { canContain, listen, outerPage, tell, TOO_OLD } from './frame.js';
 import { allowHosts, allowedHosts, inIt, keep, withKept } from './hosts.js';
-import type { SandboxFile } from '../sandbox/sandbox.js';
 
 /** Where the files of a site are: a sandbox in the tab, or a folder on the computer. */
 export interface SiteFiles {
-  files(): Promise<SandboxFile[]>;
+  files(): Promise<SiteFile[]>;
   read(path: string): Promise<Uint8Array>;
   /** What the user gave a sandbox, by fingerprint. In a folder of theirs nobody can say (bundle.ts). */
   given?(): Promise<ReadonlyMap<string, string>>;
@@ -110,15 +109,18 @@ export class SiteView {
       const pages = sitePages(files);
       if (over()) return;
       const { editor } = this.source;
-      if (editor && !pages.includes(editor.path)) {
-        this.set({ pages, page: null, made: null, picking: false, failed: `Cannot preview ${editor.path}. It is not in this folder's list of web pages.` });
+      // A named file stays selected through a delete and recreate. Links and the
+      // page selector replace that choice. With no choice yet, show the first page.
+      const required = editor?.path ?? (this.opts.requireChoice ? this.chosen : null);
+      if (required && !pages.includes(required)) {
+        this.set({ pages, page: null, made: null, picking: false, wrong: [], blocked: [], outside: null,
+          failed: `Cannot preview ${required}. It is not in this folder's list of web pages.` });
         return;
       }
-      // A desktop card follows a specific site in a folder that can contain several projects.
-      const fallback = editor?.path ?? (this.opts.requireChoice ? null : pages[0] ?? null);
+      const fallback = editor?.path ?? pages[0] ?? null;
       const page = this.chosen && pages.includes(this.chosen) ? this.chosen : fallback;
       meant = { pages, page };
-      if (!page) { this.set({ pages, page: null, made: null, failed: null }); return; }
+      if (!page) { this.set({ pages, page: null, made: null, failed: null, picking: false, wrong: [], blocked: [], outside: null }); return; }
       const draft = editor?.path === page && editor.draft !== undefined ? new TextEncoder().encode(editor.draft) : undefined;
       const source: SiteSource = {
         files: draft ? files.map((f) => f.path === page ? { ...f, size: draft.byteLength } : f) : files,

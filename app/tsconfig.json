@@ -16,7 +16,7 @@
       "@cascade/speech": ["../src/core/speech/browser/index.ts"],
       "@cascade/key-pages": ["../src/providers/key-pages.ts"],
       "@cascade/sandbox/*": ["../cloud/web/src/sandbox/*"],
-      "@cascade/preview/*": ["../cloud/web/src/preview/*"],
+      "@cascade/preview": ["../src/preview/browser/index.ts"],
       "@cascade/steering": ["../src/core/steering/standing.ts"]
     }
   },

@@ -3,7 +3,7 @@
 
 import type { Socket } from 'socket.io-client';
 import type { SandboxFile } from '@cascade/sandbox/sandbox.js';
-import type { SiteFiles } from '@cascade/preview/site.js';
+import type { SiteFiles } from '@cascade/preview';
 import { snapshotFile } from '@cascade/sandbox/snapshot.js';
 
 const WAIT_MS = 20_000;

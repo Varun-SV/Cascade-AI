@@ -2,16 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import type { BrowserSandbox } from '../sandbox/sandbox.js';
-import type { PageMessage } from '../preview/frame.js';
-import { digest } from '../preview/digest.js';
-import { allowedHosts } from '../preview/hosts.js';
-import { SiteView } from '../preview/site.js';
+import type { PageMessage } from '@cascade/preview';
+import { digest } from '../../../../src/preview/browser/digest.js';
+import { allowedHosts, SiteView } from '@cascade/preview';
 import { createLinuxSandbox } from '../sandbox/sandbox.js';
 import SitePreview from './SitePreview.js';
 
 let say: (m: PageMessage) => void = () => {};
 const told = vi.fn();
-vi.mock('../preview/frame.js', async (real) => ({ ...await real<object>(), tell: (_: unknown, m: unknown) => { told(m); }, listen: (_: unknown, fn: (m: PageMessage) => void) => { say = fn; return () => {}; } }));
+vi.mock('../../../../src/preview/browser/frame.js', async (real) => ({ ...await real<object>(), tell: (_: unknown, m: unknown) => { told(m); }, listen: (_: unknown, fn: (m: PageMessage) => void) => { say = fn; return () => {}; } }));
 afterEach(cleanup);
 
 describe('the preview of a website', () => {
