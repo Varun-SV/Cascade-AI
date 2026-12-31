@@ -322,6 +322,19 @@ import(name); import('left-pad'); import.meta.url;`;
     expect(files.sort()).toEqual(['app.js', 'index.html', 'lang/de.json', 'lang/en.json', 'models/car.glb', 'pages/shop.js', 'parts/top.html', 'themes/dark.css']);
   });
 
+  it('writes addresses without a scheme in full where they would lose it', async () => {
+    const { html } = await bundlePage('index.html', site({
+      'index.html': '<link rel="stylesheet" href="a.css"><script type="module" src="a.js"></script>',
+      'a.css': "@import '//fonts.test/f.css'; @import url(//fonts.test/g.css) print; b{background:url(//pics.test/a.png)} i{background:image-set('//pics.test/b.png' 1x)} u{background:url(https://pics.test/c.png)}",
+      'a.js': "import { x } from '//cdn.test/x.js'; import 'https://cdn.test/y.js'; import('//cdn.test/z.js');",
+    }));
+    const page = parsed(html);
+    const css = atob(page.querySelector('link')!.getAttribute('href')!.split(',')[1]!);
+    expect(css.match(/[^"'(\s]*\/\/[^"')\s]*/g)).toEqual(['https://fonts.test/f.css', 'https://fonts.test/g.css', 'https://pics.test/a.png', 'https://pics.test/b.png', 'https://pics.test/c.png']);
+    const js = atob((JSON.parse(page.querySelector('script[type="importmap"]')!.textContent!) as { imports: Record<string, string> }).imports['cascade-site/a.js']!.split(',')[1]!);
+    expect(js.match(/[^"'(\s]*\/\/[^"')\s]*/g)).toEqual(['https://cdn.test/x.js', 'https://cdn.test/y.js', 'https://cdn.test/z.js']);
+  });
+
   it('takes such names of a worker from its own folder', async () => {
     const { files } = await bundlePage('index.html', site({
       'index.html': "<script>new Worker('workers/main.js')</script>", 'workers/main.js': "fetch('lang/' + navigator.language + '.json'); fetch(`../models/${name}.bin`); importScripts('parts/' + name + '.js')",

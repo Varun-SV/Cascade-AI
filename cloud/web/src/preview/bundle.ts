@@ -315,18 +315,22 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
     for (const m of text.matchAll(re)) { out += text.slice(at, m.index) + await swap(m); at = m.index! + m[0].length; }
     return out + text.slice(at);
   };
+  /** `//host/a.png` takes its scheme from where it stands. What is given as data has none, so it is written out. */
+  const inFull = (ref: string): string => (/^\s*\/\//.test(ref) ? `https:${ref.trim()}` : ref);
   const css = async (text: string, base: string, seen: readonly string[] = []): Promise<string> => {
     const whole = await replaceAll(inSets(text), CSS_IMPORT, async (m) => {
-      const path = find(m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]!, base);
-      if (path === null) return m[0];
+      const ref = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]!;
+      const path = find(ref, base);
+      if (path === null) return m[0].replace(ref, () => inFull(ref));
       if (seen.includes(path)) return ''; // in a circle: it is there already
       if (!sizes.has(path)) { missing.add(path); return ''; }
       const inner = await css(await textOf(path), path, [...seen, path]);
       return put(aroundImport(m[6]!, inner));
     });
     return replaceAll(whole, CSS_URL, async (m) => {
-      const url = await asData(m[1] ?? m[2] ?? m[3]!, base);
-      return url ? `url("${url}")` : m[0];
+      const ref = m[1] ?? m[2] ?? m[3]!;
+      const url = await asData(ref, base);
+      return url ? `url("${url}")` : m[0].replace(ref, () => inFull(ref));
     });
   };
 
@@ -454,7 +458,7 @@ export async function bundlePage(entry: string, source: SiteSource, most = MAX_M
       const path = mapped === null ? find(ref, base) : find(mapped.to, entry);
       if (path === null) {
         // Elsewhere on the web. A name for all is in the new map as well, one for some modules is not.
-        if (mapped?.scoped) edits.push({ from, to, put: JSON.stringify(mapped.to) });
+        if (mapped?.scoped) edits.push({ from, to, put: JSON.stringify(inFull(mapped.to)) }); else if (mapped === null && inFull(ref) !== ref) edits.push({ from, to, put: JSON.stringify(inFull(ref)) });
         continue;
       }
       if (!sizes.has(path)) { missing.add(path); continue; }

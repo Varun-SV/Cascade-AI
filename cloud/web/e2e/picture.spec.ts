@@ -299,7 +299,7 @@ test('a page goes on where the preview cannot give it all that a browser does', 
   await page.addScriptTag({ content: code });
   const look = (script: string) => page.evaluate(async (script) => {
     const { bundlePage, checkPage } = (window as unknown as { preview: { bundlePage: (entry: string, source: object) => Promise<{ html: string }>; checkPage: (html: string, opts: object) => Promise<{ title: string; problems: string[] }> } }).preview;
-    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'half.js': 'export const half = 21;', 'both.js': `import { half } from './half.js'; if (typeof document === 'undefined') postMessage(half * 2 + ' ' + import.meta.url.split('/').pop()); else new Worker(import.meta.url, { type: 'module' }).onmessage = (e) => console.error('from the worker: ' + e.data);`, 'lang/en.json': '{"hello":"Hello"}', 'lang/en.css': 'body{padding:3px}' };
+    const files: Record<string, string> = { 'index.html': `<!doctype html><link rel="stylesheet" href="css/of page.css"><script id="s" src="old.js"></script><body><img src="dot.svg"><script type="module">${script}</script>`, 'css/of page.css': 'p{color:red}', 'old.js': '1', 'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'same.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>', 'card.css': 'body{margin:7px}', 'sw.js': '', 'half.js': 'export const half = 21;', 'both.js': `import { half } from './half.js'; if (typeof document === 'undefined') fetch(new URL('./half.js', import.meta.url)).then(async (r) => postMessage([half * 2, import.meta.url.split('/').pop(), r.status, (await r.text()).slice(0, 12)].join(' '))); else new Worker(import.meta.url, { type: 'module' }).onmessage = (e) => console.error('from the worker: ' + e.data);`, 'lang/en.json': '{"hello":"Hello"}', 'lang/en.css': 'body{padding:3px}' };
     const { title, problems } = await checkPage((await bundlePage('index.html', { files: Object.entries(files).map(([path, text]) => ({ path, size: text.length })), read: async (path: string) => new TextEncoder().encode(files[path]!) })).html, {});
     return { title, problems };
   }, script);
@@ -321,7 +321,7 @@ const read = async (what) => (await fetch(what)).text();
 const x = new XMLHttpRequest(); x.open('GET', document.getElementById('s').src, false); x.send();
 console.error([await read(document.querySelector('link').href), await read(document.querySelector('img').src), x.status].join(' '))`)).problems).toEqual([expect.stringContaining('p{color:red} <svg xmlns="http://www.w3.org/2000/svg"/> 200')]);
   // A module that is its own worker.
-  expect((await look(`import './both.js';`)).problems).toEqual([expect.stringContaining('from the worker: 42 both.js')]);
+  expect((await look(`import './both.js';`)).problems).toEqual([expect.stringContaining('from the worker: 42 both.js 200 export const')]);
   // Two files that are the same keep their own names.
   expect((await look(`const [came, made] = [document.querySelector('img'), new Image()];
 made.src = 'dot.svg'; const own = made.src; made.setAttribute('src', 'same.svg');

@@ -416,7 +416,13 @@ function run(input: HarnessInput): void {
         if (text.includes('"cascade-site/')) shared.set(name, url = address(linked(text, map, shared, [name]), file.type));
         return [siteUrl(path), url ?? address(file.bytes, file.type)];
       }));
-      if (input.loose) for (const name of Object.keys(map)) if (name.startsWith('cascade-site/')) files[siteUrl(name.slice('cascade-site/'.length))] ??= JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string;
+      // Its modules can be read as files, and where a name is made while it runs, imported from there as well.
+      for (const name of Object.keys(map)) {
+        const path = name.slice('cascade-site/'.length);
+        if (!name.startsWith('cascade-site/') || siteUrl(path) in files) continue;
+        const file = fileOf(path);
+        if (input.loose) files[siteUrl(path)] = JSON.parse(linked(JSON.stringify(name), map, shared, [])) as string; else if (file) files[siteUrl(path)] = address(file.bytes, file.type);
+      }
       return files;
     };
     let unable = false;
