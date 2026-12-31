@@ -5,7 +5,9 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.9.0 - 2026-12-31
+
+If you run Cascade locally in VS Code, update the CLI to 1.9.0 or later with `cascade update`. Updating the extension leaves the CLI unchanged.
 
 ### Added
 - **VS Code: a settings page in the sidebar**, under the account icon. New are: a model of your choice for planning, managing and working, picked from a list; what counts most when Cascade picks; what may be used on this computer, such as only your ChatGPT plan; a limit for what a day may cost; your own search service (Tavily, Brave or SearXNG); automatic skills; and the mode a new chat starts with. They work on cascadeai.in and on this computer alike.
