@@ -319,6 +319,18 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     expect(await window.timeout(3000).emitWithAck('site:offline', { look: last })).toEqual({ ok: true, value: true });
   }, 20_000);
 
+  it('sends saved preview files as MessagePack binary that the desktop browser can read', async () => {
+    const folder = path.join(dir, 'project');
+    const page = Buffer.from('<h1>Café ☕</h1>');
+    fs.writeFileSync(path.join(folder, 'index.html'), page);
+    const reply = await window.timeout(5000).emitWithAck('site:read', { folder, path: 'index.html' });
+    // Binary decodes to a Buffer here and an ArrayBuffer in the window. The typed array
+    // extension also round-trips in Node, but reaches the window as [0, ArrayBuffer].
+    expect(reply.ok).toBe(true);
+    expect(Buffer.isBuffer(reply.value)).toBe(true);
+    expect(reply.value).toEqual(page);
+  });
+
   it('looks at a web page of the open folder in the window, which is given its files by the rules of the run', async () => {
     Object.assign(server, { desktopToken: 'desktop' });
     await reconnect({ token: 'desktop', siteLook: true });

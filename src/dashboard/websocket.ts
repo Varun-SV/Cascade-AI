@@ -369,7 +369,13 @@ export class DashboardSocket {
     this.io.on('connection', (socket) => {
       socket.on('site:files', (msg: { look?: unknown; folder?: unknown } | null, reply: unknown) => answer(files(msg?.look, msg?.folder), reply));
       socket.on('site:offline', (msg: { look?: unknown } | null, reply: unknown) => answer(offline(msg?.look), reply));
-      socket.on('site:read', (msg: { path?: unknown; look?: unknown; folder?: unknown } | null, reply: unknown) => answer(read(msg?.path, msg?.look, msg?.folder), reply));
+      socket.on('site:read', (msg: { path?: unknown; look?: unknown; folder?: unknown } | null, reply: unknown) => {
+        // Send MessagePack binary. The browser decoder returns [0, ArrayBuffer] for a
+        // plain Uint8Array, so the desktop preview would read two zeros instead of the file.
+        const file = read(msg?.path, msg?.look, msg?.folder)
+          .then((bytes) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+        answer(file, reply);
+      });
     });
   }
 
