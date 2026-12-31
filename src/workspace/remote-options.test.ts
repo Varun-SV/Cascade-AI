@@ -48,6 +48,20 @@ describe('where a remote workspace runs, and whether its calls need approval', (
     } finally { ws.close(); }
   });
 
+  it('asks for removed dependencies after file_delete even when no script ran', async () => {
+    const calls: string[] = [];
+    const ws = await openRemoteWorkspace(readySocket((tool) => {
+      calls.push(tool);
+      return tool === '_pages' ? '{"changed":["assets/app.js"]}' : 'Deleted assets/app.js';
+    }));
+    try {
+      const { pages } = remoteWorkspaceMedia(ws);
+      await ws.request('file_delete', { path: 'assets/app.js' });
+      expect(await pages.scriptChanges?.()).toEqual(['assets/app.js']);
+      expect(calls).toEqual(['file_delete', '_pages']);
+    } finally { ws.close(); }
+  });
+
   it('a folder on the user\'s computer: described as their machine, and its calls are asked about as before', async () => {
     const tool = await toolWith({});
     expect(tool.description).toContain("Runs in the user's workspace on their own machine.");

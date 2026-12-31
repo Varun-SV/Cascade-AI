@@ -15,7 +15,7 @@ import { boundOriginalRequest } from './original-request.js';
 
 /** Opens the web pages a run made. */
 export interface WebPages {
-  /** Files confirmed changed by a script in this run's browser sandbox. */
+  /** Files the browser sandbox confirms a script changed or a direct delete removed in this run. */
   scriptChanges?(signal?: AbortSignal): Promise<string[]>;
   /** Those the run may have made or changed, by the files it touched. */
   list(touched: readonly string[], signal?: AbortSignal): Promise<string[]>;

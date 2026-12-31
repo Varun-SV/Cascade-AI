@@ -156,13 +156,28 @@ describe('the pages a run may have changed', () => {
     expect((await list(site, ['shop/shared.js'])).pages).toEqual(['shop/about.html']);
   });
 
-  it('resolves a nested script’s fetch relative to the document that loads it', async () => {
+  it.each([
+    'fetch("./items.json")',
+    'new Request("./items.json")',
+    'const xhr = new XMLHttpRequest(); xhr.open("GET", "./items.json"); xhr.send()',
+    "const req = new XMLHttpRequest(); const method = 'GET'; req.open(method,\n './items.json?v=2', true); req.send()",
+    'fetch(new URL("./items.json", document.baseURI))',
+  ])('resolves a nested script’s request relative to its document: %s', async (code) => {
     const site = {
       'index.html': '', 'about.html': '<script src="scripts/boot.js"></script>',
-      'scripts/boot.js': 'fetch("./items.json")', 'items.json': '[]', 'scripts/items.json': '[]',
+      'scripts/boot.js': code, 'items.json': '[]', 'scripts/items.json': '[]',
     };
     expect((await list(site, ['items.json'])).pages).toEqual(['about.html']);
     expect((await list(site, ['scripts/items.json'])).pages).toEqual([]);
+  });
+
+  it('keeps a request explicitly based on import.meta.url relative to its module', async () => {
+    const site = {
+      'about.html': '<script type="module" src="scripts/app.js"></script>',
+      'scripts/app.js': 'fetch(new URL("./items.json", import.meta.url))', 'items.json': '[]', 'scripts/items.json': '[]',
+    };
+    expect((await list(site, ['items.json'])).pages).toEqual([]);
+    expect((await list(site, ['scripts/items.json'])).pages).toEqual(['about.html']);
   });
 
   it('leaves existing pages alone when analysis saves unrelated data or a chart', async () => {
@@ -385,6 +400,42 @@ describe('web files changed by a script in this run', () => {
     await call('shell', { remove: 'tools.js' });
     expect(await changes()).toEqual({ changed: ['tools.js'] });
     expect(JSON.parse((await call('_pages', { touched: ['tools.js'] })).output)).toEqual([]);
+  });
+
+  it('checks the page that lost a dependency to file_delete without a script call', async () => {
+    const { sandbox, call, changes } = setup({
+      'index.html': '<script src="assets/app.js">', 'assets/app.js': 'old',
+      'other.html': '<script src="other.js">', 'other.js': 'unrelated',
+    });
+    await call('file_delete', { path: '/home/sandbox/assets/app.js', remove: 'assets/app.js' });
+    const { changed } = await changes();
+    expect(changed).toEqual(['assets/app.js']);
+    expect(sandbox.read).not.toHaveBeenCalledWith('other.js');
+    expect(JSON.parse((await call('_pages', { touched: changed })).output)).toEqual(['index.html']);
+    await call('run_code', { writes: { 'assets/app.js': 'old' } });
+    expect(await changes()).toEqual({ changed: [] });
+  });
+
+  it('includes only removed dependencies in a deleted Linux folder and preserves earlier changes', async () => {
+    const site: Record<string, string> = { 'assets/a.css': 'old', 'assets/b.js': 'old', 'assets/old.html': '', 'assets-old/x.js': '' };
+    const { call, changes } = setup(site, { runtime: 'linux', call: async (tool) => {
+      if (tool === 'shell') site['new.html'] = 'new';
+      if (tool === 'file_delete') for (const path of Object.keys(site)) if (path.startsWith('assets/')) delete site[path];
+      return { ok: true, output: 'ok' };
+    } });
+    await call('shell');
+    await call('file_delete', { path: './assets/' });
+    expect((await changes()).changed.sort()).toEqual(['assets/a.css', 'assets/b.js', 'new.html']);
+  });
+
+  it('ignores failed or unverified direct deletes, scratch files and hidden dependencies', async () => {
+    const { call, changes } = setup({ 'kept.css': 'old', '.cache/app.js': 'private', 'failed.js': 'old' });
+    await call('file_delete', { path: 'kept.css' });
+    await call('file_delete', { path: 'failed.js', fail: true });
+    await call('file_delete', { path: '.cache/app.js', remove: '.cache/app.js' });
+    await call('file_write', { path: 'temp.js', writes: { 'temp.js': 'new' } });
+    await call('file_delete', { path: 'temp.js', remove: 'temp.js' });
+    expect(await changes()).toEqual({ changed: [] });
   });
 
   it('keeps large files out of the digest reads and drops reverted edits and temporary files', async () => {

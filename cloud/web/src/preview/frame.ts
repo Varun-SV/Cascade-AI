@@ -75,7 +75,7 @@ export const outerPage = (html: string, hosts?: readonly string[], scripts = can
 export interface Drawn { picture: string; width: number; height: number; screen: number; screens: number; without?: string[] }
 export type PageMessage =
   | { t: 'loaded'; title: string }
-  | { t: 'problem'; kind: 'error' | 'syntax' | 'console' | 'missing' | 'server'; text: string; ref?: string }
+  | { t: 'problem'; kind: 'error' | 'syntax' | 'console' | 'missing' | 'server'; text: string; ref?: string; notice?: boolean }
   | { t: 'blocked'; host: string }
   | { t: 'link'; path: string; part: string }
   | { t: 'outside'; href: string }
@@ -114,7 +114,11 @@ export function readMessage(data: unknown): PageMessage | null {
     case 'problem': {
       const kind = m['kind'];
       if ((kind !== 'error' && kind !== 'syntax' && kind !== 'console' && kind !== 'missing' && kind !== 'server') || !words(m['text'], 500)) return null;
-      return { t: 'problem', kind, text: m['text'], ...(kind === 'missing' && words(m['ref'], 500) ? { ref: m['ref'] } : {}) };
+      return {
+        t: 'problem', kind, text: m['text'],
+        ...(kind === 'missing' && words(m['ref'], 500) ? { ref: m['ref'] } : {}),
+        ...(kind === 'server' && m['notice'] === true ? { notice: true } : {}),
+      };
     }
     case 'blocked': {
       const host = words(m['host'], 260) ? canonicalHost(m['host']) : null;
@@ -209,7 +213,7 @@ export async function checkPage(html: string, opts: { width?: number; height?: n
       if (m.kind === 'syntax') syntaxErrors.add(m.text);
     }
     if (m.t === 'problem' && m.kind === 'missing' && m.ref && failed.size < 20) failed.add(m.ref);
-    if (m.t === 'problem' && m.kind === 'server') needsServer = true;
+    if (m.t === 'problem' && m.kind === 'server' && !m.notice) needsServer = true;
     if (m.t === 'tried') tried();
     if (m.t === 'blocked' && blocked.size < 20) blocked.add(m.host);
     if (m.t === 'drawn') drawn(m);

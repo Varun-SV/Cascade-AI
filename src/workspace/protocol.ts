@@ -55,7 +55,7 @@ export const isWorkspaceTool = (name: string): name is WorkspaceTool => (WORKSPA
  * rendered, small enough to send. `notes` says what went wrong in a web page, and `faults` what of it
  * is wrong for certain; `press: true` has its buttons pressed as well. `_pages` {touched?: string[]}
  * answers with a JSON list of affected pages, or the site's pages for a general listing.
- * `_pages` {scriptChanges: true} answers with {changed: string[]} for this run's scripts only.
+ * `_pages` {scriptChanges: true} answers with {changed: string[]} for this run's scripts and direct deletions.
  * Only a browser sandbox answers it; any other workspace says it has no such tool.
  */
 export const INTERNAL_CALLS = ['_snapshot', '_pages'] as const;

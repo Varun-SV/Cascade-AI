@@ -41,9 +41,13 @@ export function pageReferences(page: string, text: string, files: { has(path: st
   };
   const script = /\.m?js$/i.test(base);
   for (const m of text.matchAll(/["'`]([^"'`<>\r\n]+)/g)) {
-    // fetch() in an external script resolves relative to the document. Module
-    // imports and stylesheet references resolve relative to their own files.
-    const request = script && /\b(?:fetch|Request)\s*\(\s*$/.test(text.slice(Math.max(0, m.index - 64), m.index));
+    // Browser requests use the document, including the second argument to XHR.open().
+    // Imports, import.meta.url and stylesheet references use their own files.
+    const before = script ? text.slice(Math.max(0, m.index - 64), m.index) : '';
+    const after = m.index + m[0].length + 1; // Past the closing quote.
+    const request = /\b(?:fetch|Request)\s*\(\s*$/.test(before)
+      || /\.\s*open\s*\(\s*(?:["'`](?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)["'`]|[\w$.]+)\s*,\s*$/i.test(before)
+      || (/\bURL\s*\(\s*$/.test(before) && /^\s*,\s*document\.baseURI\b/.test(text.slice(after, after + 64)));
     add(m[1]!, request ? page : base);
   }
   // Unquoted HTML attributes and CSS url().

@@ -29,7 +29,7 @@ export type WorkspaceSocket = Pick<WebSocket, 'send' | 'close' | 'readyState'> &
 };
 
 export interface RemoteWorkspace {
-  /** Whether this connection sent shell or run_code, regardless of exit status. */
+  /** Whether this connection sent a script or deletion that the sandbox may have tracked. */
   readonly scriptCalled?: boolean;
   /** What the machine calls this workspace. Never its path. */
   readonly label: string;
@@ -105,7 +105,7 @@ export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspa
       const timer = setTimeout(() => { done(); send({ v: WORKSPACE_PROTOCOL, t: 'cancel', id }); reject(new Error(`${tool} took too long on the workspace and was cancelled.`)); }, callTimeoutMs);
       signal?.addEventListener('abort', onAbort, { once: true });
       pending.set(id, { tool, ...(worker ? { worker } : {}), resolve: (out) => { done(); resolve(out); }, reject: (e) => { done(); reject(e); } });
-      if (tool === 'shell' || tool === 'run_code') scriptCalled = true;
+      if (tool === 'shell' || tool === 'run_code' || tool === 'file_delete') scriptCalled = true;
       socket.send(body);
     });
 

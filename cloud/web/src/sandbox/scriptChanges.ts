@@ -1,5 +1,5 @@
-// A shell or Python call does not tell the run which files it wrote. Keep the
-// evidence in this tab, separate from the files already here when the run began.
+// The sandbox knows which files a command changed and whether a direct delete
+// removed an existing dependency or only a temporary file made in this run.
 import { isGiven } from '../../../../src/core/given-files.js';
 import { digest } from '../preview/digest.js';
 import type { BrowserSandbox } from './sandbox.js';
@@ -10,10 +10,11 @@ type Listing = Map<string, Stamp | null>;
 
 // A Linux VM sends files over a serial port. Use lengths for the whole listing,
 // and check a bounded number of small files for edits that kept the same length.
-async function listing(sandbox: BrowserSandbox, active: () => boolean): Promise<Listing | null> {
+async function listing(sandbox: BrowserSandbox, active: () => boolean, target: string | null): Promise<Listing | null> {
   if (!active()) return null;
   const files = await sandbox.files();
-  const site = files.filter(({ path }) => /\.(html?|css|m?js|json|svg)$/i.test(path)
+  const site = files.filter(({ path }) => (!target || path === target || path.startsWith(target + '/'))
+    && /\.(html?|css|m?js|json|svg)$/i.test(path)
     && path.length <= 512 && normalizeSandboxPath(path) === path && !isGiven(path)
     && !/(^|\/)(\.|(?:node_modules|bower_components|vendor|site-packages|__pycache__|venv)\/)/.test(path));
   if (site.length > 4000) return null; // a partial listing could make an old page look new
@@ -45,17 +46,19 @@ export function scriptChanges(sandbox: BrowserSandbox) {
   return {
     paths: () => current() ? [...original.keys()].slice(0, 50) : [],
     async call(tool: string, input: Record<string, unknown>, pending: () => boolean) {
-      const script = tool === 'run_code' || tool === 'shell';
+      // file_delete can remove a whole folder on Linux. Only inspect its subtree.
+      const target = tool === 'file_delete' && typeof input.path === 'string' ? normalizeSandboxPath(input.path) : null;
+      const track = tool === 'run_code' || tool === 'shell' || !!target;
       // After a timeout the next call would boot a new worker. Boot before
       // listing instead, so even its first script has a real baseline.
-      if (script && pending() && sandbox.status !== 'ready') await sandbox.boot();
+      if (track && pending() && sandbox.status !== 'ready') await sandbox.boot();
       if (life !== sandbox.life) {
         original.clear();
         createdByWrite.clear();
         life = sandbox.life;
       }
       const active = () => pending() && current();
-      const before = script ? await listing(sandbox, active).catch(() => null) : null;
+      const before = track ? await listing(sandbox, active, target).catch(() => null) : null;
       // Remember temporary dependencies written directly, too. Removing one
       // later in a script must not count as deleting a pre-existing file.
       const write = tool === 'file_write' && typeof input.path === 'string' ? normalizeSandboxPath(input.path) : null;
@@ -67,8 +70,8 @@ export function scriptChanges(sandbox: BrowserSandbox) {
       if (!pending()) return;
       const result = await sandbox.call(tool, input);
       if (write && !existed && result.ok && active()) createdByWrite.add(write);
-      if (before && result.ok && active()) {
-        const after = await listing(sandbox, active).catch(() => null);
+      if (before && (!target || before.size) && result.ok && active()) {
+        const after = await listing(sandbox, active, target).catch(() => null);
         if (after && active()) {
           // Removed pages cannot be opened. Removed dependencies can still
           // break pages that reference them. Keep them until restored.
@@ -76,6 +79,7 @@ export function scriptChanges(sandbox: BrowserSandbox) {
             if (old && !after.has(path) && dependency.test(path) && !createdByWrite.has(path) && !original.has(path)) original.set(path, old);
           }
           for (const [path, initial] of original) {
+            if (target && !before.has(path)) continue;
             if (!after.has(path) && (!initial || !dependency.test(path) || createdByWrite.has(path))) original.delete(path);
           }
           for (const [path, stamp] of after) {

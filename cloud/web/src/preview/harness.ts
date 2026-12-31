@@ -51,15 +51,15 @@ function run(input: HarnessInput): void {
   let told = 0;
   /** What is being pressed, while the page is tried. */
   let pressing = '';
-  const problem = (kind: string, what: string, ref?: string): void => {
-    if (told++ < 50) say({ t: 'problem', kind, text: `${pressing && `After a click on “${pressing}”: `}${what}`.slice(0, 500), ...(ref && ref.length <= 500 ? { ref } : {}) });
+  const problem = (kind: string, what: string, detail?: { ref?: string; notice?: boolean }): void => {
+    if (told++ < 50) say({ t: 'problem', kind, text: `${pressing && `After a click on “${pressing}”: `}${what}`.slice(0, 500), ...detail });
   };
   addEventListener('error', (e) => {
     const el = e.target as Element | null;
     if (el && el !== (window as unknown) && el.tagName) {
       const src = (el.getAttribute(el instanceof HTMLLinkElement ? 'href' : 'src') ?? '').trim();
       const ref = src.startsWith(input.site) ? '/' + src.slice(input.site.length) : src;
-      if (ref && !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(ref)) problem('missing', `${el.tagName.toLowerCase()} could not load ${ref.slice(0, 200)}`, ref);
+      if (ref && !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(ref)) problem('missing', `${el.tagName.toLowerCase()} could not load ${ref.slice(0, 200)}`, ref.length <= 500 ? { ref } : undefined);
     } else {
       // Promise rejections (including response.json()) arrive separately below.
       // A JSON.parse in an XHR handler also reports a line, but in the parser.
@@ -91,7 +91,11 @@ function run(input: HarnessInput): void {
   for (const [name, answer] of [['confirm', false], ['prompt', null], ['alert', undefined]] as const) {
     let told = false;
     const ask = (what: unknown): unknown => {
-      if (!told) { told = true; problem('server', `The preview cannot show ${name}(${text(what ?? '').slice(0, 100)})${answer === undefined ? '' : ', so it was answered with no'}. In a browser this works.`); }
+      if (!told) {
+        told = true;
+        // alert returns undefined in a browser too. Its absence cannot explain a later script fault.
+        problem('server', `The preview cannot show ${name}(${text(what ?? '').slice(0, 100)})${answer === undefined ? '' : ', so it was answered with no'}. In a browser this works.`, { notice: name === 'alert' });
+      }
       return answer;
     };
     try { Object.defineProperty(window, name, { value: ask, configurable: true, writable: true }); } catch { /* it stays as it is, and shows nothing either */ }
@@ -1729,12 +1733,38 @@ function run(input: HarnessInput): void {
       target = tree.host;
     }
     if (getComputedStyle(el).pointerEvents === 'none' || el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return false;
-    const box = el.getBoundingClientRect();
+    let box = el.getBoundingClientRect();
     if (!box.width || !box.height) return false;
+    // A control can be in the window but outside its panel. Work outwards from it,
+    // moving only user-scrollable axes (scrollIntoView would move overflow:hidden too).
+    const above = (child: Element): Element | null => {
+      const parent = child.parentElement;
+      if (!parent) return (child.getRootNode() as ShadowRoot).host;
+      // assignedSlot hides slots in a closed component, even when they scroll with its contents.
+      const inside = insides.get(parent);
+      if (inside?.mode === 'closed') {
+        for (const slot of inside.querySelectorAll('slot')) if (slot.assignedElements().includes(child)) return slot;
+      }
+      return child.assignedSlot ?? parent;
+    };
+    for (let panel = above(el); panel && panel !== document.documentElement; panel = above(panel)) {
+      if (panel === document.scrollingElement) break;
+      const css = getComputedStyle(panel);
+      const y = /auto|scroll/.test(css.overflowY) && panel.scrollHeight > panel.clientHeight;
+      const x = /auto|scroll/.test(css.overflowX) && panel.scrollWidth > panel.clientWidth;
+      if (!y && !x) continue;
+      const rect = panel.getBoundingClientRect();
+      const top = rect.top + panel.clientTop, left = rect.left + panel.clientLeft;
+      const dy = y && (box.top < top || box.bottom > top + panel.clientHeight) ? box.top - top + (box.height - panel.clientHeight) / 2 : 0;
+      const dx = x && (box.left < left || box.right > left + panel.clientWidth) ? box.left - left + (box.width - panel.clientWidth) / 2 : 0;
+      if (!dy && !dx) continue;
+      panel.scrollBy({ behavior: 'instant', top: dy, left: dx });
+      box = el.getBoundingClientRect();
+    }
     const down = box.bottom <= 0 || box.top >= innerHeight;
     const across = box.right <= 0 || box.left >= innerWidth;
     if (down || across) {
-      // Scroll the page, not overflow:hidden containers that a user cannot scroll.
+      // The page itself can have scrolling disabled too.
       const root = getComputedStyle(document.documentElement);
       const viewport = root.overflow === 'visible' ? getComputedStyle(document.body) : root;
       if ((down && /hidden|clip/.test(viewport.overflowY)) || (across && /hidden|clip/.test(viewport.overflowX))) return false;

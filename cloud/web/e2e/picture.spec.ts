@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { build, type Rollup } from 'vite';
 
 /**
@@ -253,6 +253,30 @@ test('repair presses only controls a user can reach, including SVG and below the
     <div><template shadowrootmode="closed"><button onclick="behindModal()">Behind modal</button></template></div>
     <dialog><button onclick="confirmOrder()">Order</button></dialog><script>document.querySelector('dialog').showModal()</script>
   `)).toEqual([expect.stringContaining('After a click on “Order”: ReferenceError: confirmOrder is not defined')]);
+  expect(await errors(`
+    <style>body { overflow:hidden } section { height:36px; overflow:auto; scroll-behavior:smooth }</style>
+    <section><div style="height:100px"></div><button onclick="moreItems()">More</button></section>
+    <section style="overflow:scroll">
+      <div style="height:400px"></div>
+      <div><template shadowrootmode="closed">
+        <div style="width:100px;overflow-x:auto"><button style="margin-left:260px" onclick="saveItem()">Save</button></div>
+      </template></div>
+    </section>
+    <div>
+      <template shadowrootmode="closed"><div style="height:36px;overflow:auto"><div style="height:100px"></div><slot></slot></div></template>
+      <button onclick="addItem()">Add</button>
+    </div>
+    <section style="overflow-x:hidden"><div style="height:90px"></div><button style="margin-left:500px" onclick="hiddenAxis()">Hidden</button></section>
+    <section style="overflow:clip"><div style="height:90px"></div><button onclick="clipped()">Clipped</button></section>
+    <div style="position:relative">
+      <section><div style="height:90px"></div><button onclick="covered()">Covered</button></section>
+      <div style="position:absolute;inset:0"></div>
+    </div>
+  `)).toEqual([
+    expect.stringContaining('After a click on “More”: ReferenceError: moreItems is not defined'),
+    expect.stringContaining('After a click on “Save”: ReferenceError: saveItem is not defined'),
+    expect.stringContaining('After a click on “Add”: ReferenceError: addItem is not defined'),
+  ]);
   expect(await errors(`
     <div aria-hidden="true"><template shadowrootmode="closed"><button onclick="hiddenHost()">Hidden</button></template></div>
     <div style="position:relative">
@@ -1040,11 +1064,11 @@ test('further down, what stays on screen is on that screen', async ({ page }) =>
   expect(await picture(`<header style="position:fixed;top:0;left:0;width:400px;height:30px;background:#36c"></header>${most}`, 3)).toBe(await picture(`<style>html{overflow:hidden}</style><div style="height:100px;background:#ddd"></div><div style="height:100px;background:#ccc"></div><header style="position:absolute;top:0;left:0;width:400px;height:30px;background:#36c"></header>`, 1));
 });
 
-test('an unavailable API does not trigger repairs for parsing its empty response', async ({ page }) => {
+async function repairCheck(page: Page) {
   await page.route('http://pictures.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>' }));
   await page.goto('http://pictures.test/');
   await page.addScriptTag({ content: code });
-  const look = (scripts: string) => page.evaluate(async (scripts) => {
+  return (scripts: string, press = false) => page.evaluate(async ({ scripts, press }) => {
     const { bundlePage, checkPage, pageFaults } = (window as unknown as { preview: {
       bundlePage(entry: string, source: object): Promise<{ html: string }>;
       checkPage(html: string, opts: object): Promise<{ needsServer: boolean; problems: string[] }>;
@@ -1052,9 +1076,23 @@ test('an unavailable API does not trigger repairs for parsing its empty response
     } }).preview;
     const bytes = new TextEncoder().encode('<!doctype html><body>' + scripts);
     const { html } = await bundlePage('index.html', { files: [{ path: 'index.html', size: bytes.length }], read: async () => bytes });
-    const seen = await checkPage(html, { width: 320, height: 180 });
+    const seen = await checkPage(html, { width: 320, height: 180, press });
     return { needsServer: seen.needsServer, problems: seen.problems, faults: pageFaults(seen, [], false) };
-  }, scripts);
+  }, { scripts, press });
+}
+
+test('an alert leaves faults in the same click handler visible to repair', async ({ page }) => {
+  const look = await repairCheck(page);
+  const seen = await look(`<button onclick="alert('Hello'); missingFunction()">Start</button>`, true);
+  expect(seen.problems).toContainEqual(expect.stringContaining('cannot show alert(Hello)'));
+  expect(seen.faults).toEqual([expect.stringMatching(/Start.*ReferenceError: missingFunction/)]);
+  expect(seen.needsServer).toBe(false);
+  const mixed = await look(`<script>confirm('Continue?'); alert('Hello')</script>`);
+  expect(mixed.needsServer).toBe(true);
+});
+
+test('an unavailable API does not trigger repairs for parsing its empty response', async ({ page }) => {
+  const look = await repairCheck(page);
   const api = `<script>fetch('/api/items').then(r => r.json())</script>`;
   const unavailable = await look(api);
   expect(unavailable.needsServer).toBe(true);
