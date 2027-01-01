@@ -172,7 +172,7 @@ export class PermissionEscalator extends EventEmitter {
       // Personal browser actions and untrusted generated tools keep their
       // separate consent boundary, so they are refused without a prompt.
       const approved = !req.askPerson && req.toolName !== 'browser_control'
-        && !(req.forceReprompt && req.requestedBy.startsWith('dynamic_tool:'));
+        && (!req.requestedBy.startsWith('dynamic_tool:') || req.trustedDelegate === true);
       this.complete.record(req.toolName, approved);
       return {
         requestId: req.id, approved, decidedBy: 'T1',

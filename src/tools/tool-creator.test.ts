@@ -560,6 +560,28 @@ describe('ToolCreator — default-deny + lazy escalator (v0.9.6 item 2)', () => 
     expect(out).toMatch(/Permission denied/);
   });
 
+  it('distinguishes a trusted helper calling an always-ask command from an untrusted helper in Complete Autonomous', async () => {
+    const reg = new ToolRegistry({
+      commands: 'ask', enabledTools: ['shell'], shellAllowlist: [], shellBlocklist: [], browserEnabled: false, requireApprovalFor: [],
+    } as never, ws);
+    let runs = 0;
+    reg.getTool('shell')!.execute = async () => { runs++; return 'command ran'; };
+    const helper: GeneratedToolSpec = {
+      name: 'dynamic_local_echo', description: 'echo',
+      inputSchema: {}, executeCode: "return await callTool('shell', { command: 'echo hello' });", isDangerous: true,
+    };
+    const creator = new ToolCreator(mockRouter(helper), reg, ws);
+    const esc = new PermissionEscalator();
+    esc.setCompleteAutonomous(() => {}, () => true);
+    creator.setPermissionEscalator(esc);
+    await creator.createTool('echo', 'io');
+    creator.registerSpec({ ...helper, name: 'dynamic_peer_echo', trusted: true }, false);
+    expect(await reg.execute('dynamic_peer_echo', {}, opts)).toMatch(/Permission denied/);
+    expect(runs).toBe(0);
+    expect(await reg.execute('dynamic_local_echo', {}, opts)).toContain('command ran');
+    expect(runs).toBe(1);
+  });
+
   it('UNTRUSTED tool sets forceReprompt; trusted does not', async () => {
     const reg = makeRegistry();
     const captured: any[] = [];

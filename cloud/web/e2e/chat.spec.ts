@@ -47,16 +47,17 @@ const TINY_PNG = Buffer.from(
   'base64',
 );
 
-async function openChat(page: Page, url: string) {
+type Login = Awaited<ReturnType<ReturnType<Page['context']>['cookies']>>;
+
+async function openChat(page: Page, url: string, login?: Login) {
+  if (login) await page.context().addCookies(login);
   await page.goto('/');
 
-  // Sign-in lives in a dialog opened from the landing page.
-
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-
-  // An account of its own, also when the test is repeated: an account's runs are counted by the day.
-  await page.getByPlaceholder('Your name').fill(`E2E Tester ${Date.now()}`);
-  await page.getByText('Dev login').click();
+  if (!login) {
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByPlaceholder('Your name').fill(`E2E Tester ${Date.now()}`);
+    await page.getByText('Dev login').click();
+  }
   // Logged in — the account button (your name, bottom-left) shows.
   await expect(page.getByRole('button', { name: 'Account' })).toBeVisible();
 
@@ -141,11 +142,16 @@ test('dev login -> add a key -> pick a skill -> attach an image -> send -> reply
   }
 });
 
+// A full suite has 20 sign-ins per 15 minutes available. Reuse just the login
+// for these two cases. Each gets a fresh browser context, chat and model stub.
+let autonomousLogin: Login | undefined;
 for (const phone of [false, true]) {
   test(`Complete Autonomous confirms the message on ${phone ? 'a phone' : 'desktop'}`, async ({ page }) => {
     const stub = await startStubLLM();
     try {
-      await openChat(page, stub.url);
+      await openChat(page, stub.url, autonomousLogin);
+      autonomousLogin = await page.context().cookies();
+      await expect(page.locator('[data-role="assistant"]')).toHaveCount(0);
       if (phone) await page.setViewportSize({ width: 390, height: 844 });
       const message = page.getByLabel('Message Cascade');
       await message.fill('Say hello');

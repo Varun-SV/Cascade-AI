@@ -381,6 +381,7 @@ class DynamicTool extends BaseTool {
           isDangerous: registry.isDangerous(toolName),
           subtaskContext: `Dynamic tool "${this.name}" (${this.trusted ? 'trusted' : 'UNTRUSTED'}) requesting access to "${toolName}"`,
           sectionContext: `Dynamic tool "${this.name}"`,
+          trustedDelegate: this.trusted,
           forceReprompt: !this.trusted || shown?.alwaysAsk === true,
           localOnly: options.isOffline?.() === true,
         };

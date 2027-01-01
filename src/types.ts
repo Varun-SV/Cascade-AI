@@ -1457,6 +1457,8 @@ export interface PermissionRequest {
    * auto-approve a later dangerous action.
    */
   forceReprompt?: boolean;
+  /** Set by the host for a generated helper. Independent of the command's own prompt policy. */
+  trustedDelegate?: boolean;
   /**
    * The caller is local-only (privacy.paths): its input may carry what it
    * read, so no tier's model is asked about it — T2 and T1 may run on cloud
