@@ -220,6 +220,7 @@ export default function App({ user, config, onSignedOut }: Props) {
       setFreshChat(conversationId);
     },
     () => project?.id,
+    user.id,
   );
   // How many runs this account may have going at once (the plan's), read like the usage
   // meter reads it, so a chat waits with a reason at the limit rather than being refused.

@@ -101,7 +101,7 @@ function ToolQuestion({ socket, sessionId }: { socket: Socket | null; sessionId?
   // A long one in part at first. What there is to allow can all be looked at.
   const more = whole === ask.id ? 0 : Math.max(0, lines.length - FIRST_LINES);
   return (
-    <section className="cx-q" role="alertdialog" aria-label={`Allow ${ask.toolName}?`}>
+    <section key={ask.id} className="cx-q" role="alertdialog" aria-label={`Allow ${ask.toolName}?`}>
       <div className="cx-q-in">
         <div className="cx-q-head"><ShieldAlert size={17} /> Allow this?{mine.length > 1 && <small>{mine.length - 1} more after it</small>}</div>
         <p><b>{whoAsks(ask, agents)}</b> wants to {does}{what && <> <b className="cx-what">{what}</b></>}.</p>
@@ -115,6 +115,7 @@ function ToolQuestion({ socket, sessionId }: { socket: Socket | null; sessionId?
           </div>
         )}
         {rest && <pre>{rest}</pre>}
+        {ask.commandSummary && <p style={{ overflowWrap: 'anywhere' }}><b>AI summary</b> <bdi>{ask.commandSummary}</bdi></p>}
         {ask.because && <p className="cx-q-why">Why it asks: {ask.because}.</p>}
         {ask.unrecorded && !ask.because && <p className="cx-q-why">Auto mode asks about every change here, because Cascade could not record this folder first, to be able to undo it: {ask.unrecorded}.</p>}
         {!!ask.trail?.length && (

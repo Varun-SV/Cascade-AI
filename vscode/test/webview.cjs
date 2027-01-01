@@ -318,8 +318,11 @@ const chat = { id: 'local', title: 'New chat', turns: [], history: [], pins: [] 
     await click('#accountPage [data-page=settings]');
     await capture('settings');
     const option = name => page.locator('#option-' + name);
+    assert.equal(await page.locator('#options h3').filter({ hasText: 'Advanced' }).count(), 1);
+    assert.equal(await option('commandSummaries').isChecked(), false);
     for (const [act, sent] of [
       [() => option('startMode').selectOption('cascade-fast'), { type: 'set', name: 'startMode', value: 'cascade-fast' }],
+      [() => option('commandSummaries').click(), { type: 'set', name: 'commandSummaries', value: true }],
       [() => option('webSearch').click(), { type: 'set', name: 'webSearch', value: false }],
       [() => option('modelPlan').click(), { type: 'model', name: 'modelPlan' }],
       [() => page.locator('.some label', { hasText: 'ChatGPT plan' }).click(), { type: 'set', name: 'onlyUse', value: ['chatgpt'] }],

@@ -13,7 +13,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type {
-  ApprovalRequest,
   CascadeConfig,
   ConversationMessage,
   ModelInfo,
@@ -37,7 +36,7 @@ import { Checkpoints, MissedNotice, type Checkpoint } from '../../core/checkpoin
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { CascadeView, stepSelection } from './cascade-view/CascadeView.js';
 import { ActivityLog } from './cascade-view/activity.js';
-import { SECTIONS, changedText, findSetting, isProxySetting, parseValue, redactSecrets, tryChange, type SectionId, type SettingItem } from '../settings/spec.js';
+import { SECTIONS, changedText, findSetting, interactiveConfig, isProxySetting, parseValue, redactSecrets, tryChange, type SectionId, type SettingItem } from '../settings/spec.js';
 import { accountLine, pullSettings, pushSettings, signIn, signOut } from '../commands/cloud.js';
 import { ConfigManager } from '../../config/index.js';
 import { describeCheckpoints, describeMissed, describeUndo } from './checkpoint-text.js';
@@ -82,6 +81,7 @@ import { intoBox } from '../../core/speech/insert.js';
 import { LiveAnswer } from './live-answer.js';
 import { HintBar } from './components/HintBar.js';
 import { ApprovalPrompt } from './components/ApprovalPrompt.js';
+import { ApprovalQueue, type ApprovalCard } from './approval-queue.js';
 import { ModelsDisplay, type ModelPickerSelection } from './components/ModelsDisplay.js';
 import { CostTracker } from './components/CostTracker.js';
 import { CompactStatus } from './components/CompactStatus.js';
@@ -242,7 +242,7 @@ interface ReplState {
   savedPct: number;
   peerEvents: PeerMessageEvent[];
   showComms: boolean;
-  approvalRequest: ApprovalRequest | null;
+  approvalRequest: ApprovalCard | null;
   showCost: boolean;
   showDetails: boolean;
   error: string | null;
@@ -258,7 +258,7 @@ type ReplAction =
   | { type: 'COMMIT_STREAM'; finalText: string; timestamp?: string; thumbnails?: Thumbnails }
   | { type: 'SET_TREE'; tree: TierNode | null }
   | { type: 'UPDATE_COST'; tokens: number; costUsd: number; byProvider: Record<string,number>; byTier: Record<string,number>; costByTier: Record<string,number>; tokensByTier: Record<string,number>; costByFeature: Record<string,number>; savedUsd: number; savedPct: number; unpricedByModel: Record<string,number> }
-  | { type: 'SET_APPROVAL'; request: ApprovalRequest | null }
+  | { type: 'SET_APPROVAL'; request: ApprovalCard | null }
   | { type: 'SET_EXECUTING'; isExecuting: boolean }
   | { type: 'SET_STREAMING'; isStreaming: boolean }
   | { type: 'ADD_PEER_EVENTS'; events: PeerMessageEvent[] }
@@ -397,7 +397,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   const cascadeRef = useRef<Cascade | null>(null);
   const storeRef = useRef<MemoryStore | null>(null);
   const slashRef = useRef(new SlashCommandRegistry());
-  const approvalResolverRef = useRef<((decision: { approved: boolean; always: boolean }) => void) | null>(null);
+  const [approvals] = useState(() => new ApprovalQueue((request) => dispatch({ type: 'SET_APPROVAL', request })));
   const decisionLogRef = useRef<DecisionLogEntry[]>([]);
   const sessionIdRef = useRef<string>(randomUUID());
   const startedAtRef = useRef(new Date().toISOString());
@@ -447,7 +447,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
    * again. One at a time, in the order they were asked for.
    */
   const reconfigureNow = useCallback((): Promise<unknown> => {
-    const next = reconfiguringRef.current.then(() => cascadeRef.current?.reconfigure(config));
+    const next = reconfiguringRef.current.then(() => cascadeRef.current?.reconfigure(interactiveConfig(config)));
     reconfiguringRef.current = next.catch(() => undefined);
     return next;
   }, [config]);
@@ -684,24 +684,20 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
    */
   const askForMcpServer = (cascade: Cascade) => ({ server, keepWaiting }: { server: McpServerConfig; keepWaiting: () => void }): void => {
     keepWaiting();
-    dispatch({
-      type: 'SET_APPROVAL',
-      request: {
-        id: `mcp-${server.name}`,
-        tierId: 'MCP',
-        toolName: `mcp::${server.name}`,
-        input: server.url ? { url: server.url } : { command: server.command, args: server.args ?? [] },
-        description: describeMcpServer(server),
-        isDangerous: true,
-      },
-    });
-    approvalResolverRef.current = ({ approved, always }) => {
+    approvals.ask({
+      id: `mcp-${server.name}`,
+      tierId: 'MCP',
+      toolName: `mcp::${server.name}`,
+      input: server.url ? { url: server.url } : { command: server.command, args: server.args ?? [] },
+      description: describeMcpServer(server),
+      isDangerous: true,
+    }, ({ approved, always }) => {
       cascade.resolveMcpApproval(server.name, approved);
       if (!approved || !always) return;
       config.tools.mcpTrusted = [...new Set([...(config.tools.mcpTrusted ?? []), server.name])];
       const written = writeProjectConfig(workspacePath, config as never, undefined, config.providers);
       if (!written.ok) dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'error', content: `Failed to save the approval of ${server.name}: ${written.error}`, timestamp: new Date().toISOString() } });
-    };
+    }, runAbortRef.current?.signal);
   };
 
   const globalStoreRef = useRef<MemoryStore | null>(null);
@@ -805,7 +801,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       const cloud = CloudClient.fromSession();
       if (cloud) cloudMirrorRef.current = { client: cloud, convId: null };
     } catch { /* not signed in — CLI stays fully local */ }
-    cascadeRef.current = new Cascade(config, workspacePath);
+    cascadeRef.current = new Cascade(interactiveConfig(config), workspacePath);
     // A run can look at the web pages it makes, in the open preview or in a browser out of sight, and puts right what fails in them.
     cascadeRef.current.setRemoteWorkspaceMedia(previewRef.current);
     cascadeRef.current.getRouter().setSpending(SpendLog.ofThisComputer().for());
@@ -821,6 +817,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     validateConfiguredModels(config).then(setStartupWarning);
     return () => {
       guardEvents.off('notice', onGuardNotice);
+      approvals.clear();
       persistRuntimeSession('COMPLETED');
       // Close any MCP servers / telemetry the Cascade orchestrator opened so
       // we don't leak child processes when the REPL exits.
@@ -867,9 +864,11 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     if (!checked.ok) return `Couldn't save it. ${checked.error}`;
     // The keys as they were: one another Cascade saved meanwhile is kept.
     const base = config.providers.map((p) => ({ ...p }));
-    item.set?.(config, value);
-    const written = writeProjectConfig(workspacePath, config as never, undefined, base);
+    // A failed save must not activate a new endpoint or key in this session.
+    if (!checked.endpointConfig) item.set?.(config, value);
+    const written = writeProjectConfig(workspacePath, (checked.endpointConfig ?? config) as never, undefined, base);
     if (!written.ok) return `Couldn't save ${item.label}: ${written.error}`;
+    if (checked.endpointConfig) config.providers = checked.endpointConfig.providers;
     if (item.id === 'theme') setTheme(getTheme(String(value)));
     // The running session's transports follow the saved proxy from here on, not from the next start.
     if (isProxySetting(item)) applyProxyConfig(config);
@@ -1020,10 +1019,10 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         if (section && !rest.length) { setSettingsView({ section: section.id }); return `Opening settings: ${section.title}.`; }
         const item = findSetting(name!);
         if (!item) { setSettingsView({ search: args.join(' ') }); return `No setting is called "${name}"; showing what matches.`; }
-        if (!rest.length || item.kind === 'action' || item.kind === 'secret') {
+        if (!rest.length || item.kind === 'action' || item.kind === 'secret' || item.kind === 'endpoint') {
           // A key is typed in the panel, never on the command line, where it would stay in the history.
           setSettingsView({ search: item.label });
-          return item.kind === 'secret' && rest.length ? 'Keys are entered in the panel, so they stay out of your input history. Press Enter on it there.' : `Opening settings at ${item.label}.`;
+          return (item.kind === 'secret' || item.kind === 'endpoint') && rest.length ? 'Keys are entered in the panel, so they stay out of your input history. Press Enter on it there.' : `Opening settings at ${item.label}.`;
         }
         const parsed = parseValue(item, rest.join(' '));
         if (!parsed.ok) return parsed.error;
@@ -1469,7 +1468,6 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     cascade.on('plan:approval-required', (payload: PlanApprovalRequest) => {
       setPlanApprovalRequest(payload);
     });
-    cascade.on('mcp:approval-required', askForMcpServer(cascade));
     // The router serves the whole session. Its generation moves on when the
     // run begins, and that run's own stats are kept under it: a call from the
     // previous run that settles late stays with that run.
@@ -1518,21 +1516,21 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       const missed = cascade.getAutonomy() === 'auto' ? missedNoticeRef.current.of('here', checkpoint) : null;
       if (missed) dispatch({ type: 'ADD_NOTICE', message: { id: randomUUID(), role: 'system', content: describeMissed(missed), timestamp: new Date().toISOString() } });
       if (readOnlyRef.current) cascade.injectGuidance(READ_ONLY_GUIDANCE);
+      const runSignal = runAbortRef.current.signal;
       const running = cascade.run({
         prompt: trimmed,
         workspacePath,
         undoable: checkpoint !== null,
         // …and whether a file a call names is one the checkpoint records.
         ...(checkpoint ? { checkpointed: (paths: string[]) => checkpointsRef.current!.covers(paths) } : {}),
-        signal: runAbortRef.current.signal,
+        signal: runSignal,
         identityId: currentIdentityId,
         conversationHistory: conversationHistory(state.messages),
-        approvalCallback: async (req) => {
+        approvalCallback: async (req, withdrawn) => {
           // Written down at once: if the session dies here, the next start says where.
           noteStep(`waiting for your answer on ${req.toolName}`);
-          dispatch({ type: 'SET_APPROVAL', request: req });
           return new Promise<{ approved: boolean; always: boolean }>((resolve) => {
-            approvalResolverRef.current = resolve;
+            approvals.ask(req, resolve, withdrawn ? AbortSignal.any([runSignal, withdrawn]) : runSignal);
           });
         }
       });
@@ -1624,7 +1622,11 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       setActivityVersion((v) => v + 1);
       setRunEndedAt(Date.now());
       decisionLogRef.current = cascade.getDecisionLog();
+      approvals.clear();
       cascade.removeAllListeners();
+      // MCP approval also serves initialization and reconfiguration between
+      // runs. Keep exactly one listener, including during the first run.
+      cascade.on('mcp:approval-required', askForMcpServer(cascade));
       setPlanApprovalRequest(null);
       const finalStats = cascade.getRouter().getStats();
       const currentSession = storeRef.current?.getSession(sessionIdRef.current);
@@ -1725,7 +1727,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   /** Words are being written into the line, or a question is waiting: the keyboard is dictation's. */
   const dictating = dictationStage !== 'idle' && dictationStage !== 'downloading' && dictationStage !== 'failed';
   /** Something else is asking: Enter must answer that alone. */
-  const asking = Boolean(state.approvalRequest || planApprovalRequest || isShowingModels || settingsView);
+  const approval = state.approvalRequest;
+  const asking = Boolean(approval || planApprovalRequest || isShowingModels || settingsView);
   const inputRef = useRef(input);
   inputRef.current = input;
   useEffect(() => dictation.attach(intoBox({
@@ -2062,11 +2065,10 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       {liveBudget.collapsed && (state.showCost || state.showDetails || state.agentTree != null) && (
         <Text color={theme.colors.muted} dimColor>  ▸ panels collapsed (small terminal)</Text>
       )}
-      {state.approvalRequest && <ApprovalPrompt request={state.approvalRequest} theme={theme} onDecision={(decision) => {
+      {approval && <ApprovalPrompt key={approval.key} request={approval.request} theme={theme} onDecision={(decision) => {
+        if (!approval.decide(decision)) return;
         // Tool name and the answer only: where a crash right after an answer happened.
-        noteStep(`carrying on after you answered "${decision.approved ? (decision.always ? 'a' : 'y') : 'n'}" to ${state.approvalRequest?.toolName ?? 'a tool'}`);
-        dispatch({ type: 'SET_APPROVAL', request: null });
-        approvalResolverRef.current?.(decision);
+        noteStep(`carrying on after you answered "${decision.approved ? (decision.always ? 'a' : 'y') : 'n'}" to ${approval.request.toolName}`);
       }} />}
       {planApprovalRequest && (
         <PlanApproval

@@ -102,7 +102,7 @@ test('only a valid loopback port can select the local dashboard', () => {
 });
 
 // A small in-memory VS Code host. Every network call is captured here.
-function host(more, local) {
+function host(more, local, workspace = {}) {
   const handlers = new Map(), saved = new Map(), calls = [], panels = [], notices = [], commands = [];
   const subscriptions = [];
   const selection = { start: { line: 1 }, end: { line: 4, character: 0 }, isEmpty: false, isEqual: other => selection === other };
@@ -139,7 +139,7 @@ function host(more, local) {
   const api = {
     RelativePattern: class {},
     Uri: { joinPath: (base, file) => ({ fsPath: require('node:path').join(base?.fsPath || require('node:path').dirname(__dirname), file) }) },
-    window: ui, workspace: { isTrusted: true, getConfiguration: () => ({ get: (name, other) => name === 'dashboardPort' ? 4891 : other }) },
+    window: ui, workspace: { isTrusted: true, getConfiguration: () => ({ get: (name, other) => name === 'dashboardPort' ? 4891 : other }), ...workspace },
     ViewColumn: { Beside: 2 }, ProgressLocation: { Notification: 15 },
     env: { clipboard: { writeText: async text => { ui.copied = text; } } },
     commands: {
@@ -152,6 +152,29 @@ function host(more, local) {
   const run = name => handlers.get('cascadeAi.' + name)();
   return { ctx, ui, api, doc, calls, panels, notices, commands, handlers, net, saved, subscriptions, run };
 }
+
+test('only an explicit user preference enables command summaries in new integrated terminals', () => {
+  const variables = new Map();
+  const collection = { persistent: true, replace: (name, value) => variables.set(name, value), delete: name => variables.delete(name) };
+  const listeners = [];
+  let globalValue = true;
+  const workspace = {
+    getConfiguration: () => ({
+      get: name => name === 'commandSummaries' ? true : undefined,
+      inspect: name => name === 'commandSummaries' ? { globalValue, workspaceValue: true } : undefined,
+    }),
+    onDidChangeConfiguration: listen => { listeners.push(listen); return { dispose() {} }; },
+  };
+  const h = host({ environmentVariableCollection: collection }, undefined, workspace);
+  assert.deepEqual([...variables], [['CASCADE_COMMAND_SUMMARIES', '1']]);
+  assert.equal(collection.persistent, false);
+  assert.ok(manifest.activationEvents.includes('onStartupFinished'));
+  for (globalValue of [false, undefined, 'true', true]) {
+    for (const listen of listeners) listen({ affectsConfiguration: key => ['cascadeAi', 'cascadeAi.commandSummaries'].includes(key) });
+    assert.deepEqual([...variables], globalValue === true ? [['CASCADE_COMMAND_SUMMARIES', '1']] : []);
+  }
+  assert.equal(h.calls.length, 0);
+});
 
 test('all manifest commands activate and the offline demo needs no key or request', async () => {
   const h = host();

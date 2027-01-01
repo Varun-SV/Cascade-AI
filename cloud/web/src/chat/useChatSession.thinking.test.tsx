@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import type { Socket } from 'socket.io-client';
 import { useChatSession } from './useChatSession.js';
-import { setThinkingLevel } from '../lib/prefs.js';
+import { setCommandSummaries, setThinkingLevel } from '../lib/prefs.js';
 
 vi.mock('../lib/api.js', () => ({
   getMessages: vi.fn(async () => ({ messages: [] })),
@@ -26,6 +26,15 @@ function fakeSocket() {
 const lastRun = (fake: ReturnType<typeof fakeSocket>) => fake.sent.filter((e) => e.event === 'chat:run').at(-1)?.payload;
 
 afterEach(() => localStorage.clear());
+
+it.each(['first', 'second', undefined])('only uses the signed-in account’s command summary consent (%s)', async (userId) => {
+  const fake = fakeSocket();
+  const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, undefined, true, undefined, undefined, undefined, userId));
+  setCommandSummaries('first', true);
+  act(() => { view.result.current.send({ prompt: 'update my project' }); });
+  await waitFor(() => expect(lastRun(fake)).toBeDefined());
+  expect(lastRun(fake)?.['commandSummaries']).toBe(userId === 'first' ? true : undefined);
+});
 
 describe("the run's thinking level", () => {
   it('goes with the message to the server', async () => {

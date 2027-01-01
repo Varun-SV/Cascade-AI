@@ -23,6 +23,7 @@ const SAFE_TOOLS = new Set([
 
 type T2Evaluator = (req: PermissionRequest) => Promise<PermissionDecision | null>;
 type T1Evaluator = (req: PermissionRequest) => Promise<PermissionDecision | null>;
+type CommandReviewer = (tool: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<string | undefined>;
 
 /**
  * PermissionEscalator manages the hierarchical permission flow for a single task run.
@@ -77,6 +78,11 @@ export class PermissionEscalator extends EventEmitter {
 
   private t2Evaluator?: T2Evaluator;
   private t1Evaluator?: T1Evaluator;
+  private commandReviewer?: CommandReviewer;
+
+  setCommandReviewer(review: CommandReviewer): void {
+    this.commandReviewer = review;
+  }
 
   /** Pending user-decision resolvers keyed by request ID */
   private pendingUserDecisions = new Map<
@@ -325,14 +331,19 @@ export class PermissionEscalator extends EventEmitter {
     // fires, so the question would sit on screen for a call that has gone.
     if (signal?.aborted) return Promise.resolve(withdrawn(req));
     return new Promise<PermissionDecision>((resolve) => {
+      const pending = new AbortController();
+      const review = !req.localOnly && req.isDangerous && (req.toolName === 'shell' || req.toolName === 'git')
+        ? this.commandReviewer : undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
       // The caller stopped waiting: the question is taken back, unanswered.
       const onAbort = () => {
         if (!this.pendingUserDecisions.delete(req.id)) return;
+        pending.abort();
         if (timer) clearTimeout(timer);
         resolve(withdrawn(req));
       };
       const wrappedResolver = (decision: PermissionDecision) => {
+        pending.abort();
         if (timer) clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
         if (decision.always) {
@@ -345,31 +356,28 @@ export class PermissionEscalator extends EventEmitter {
       };
 
       this.pendingUserDecisions.set(req.id, wrappedResolver);
-
-      // Time-box the wait: if no decision arrives (prompt unanswered or never
-      // rendered), DENY — never auto-approve — so the run continues instead of
-      // hanging forever on the pending Promise.
-      if (this.approvalTimeoutMs > 0 && Number.isFinite(this.approvalTimeoutMs)) {
-        timer = setTimeout(() => {
-          if (this.pendingUserDecisions.delete(req.id)) {
-            resolve({
-              requestId: req.id,
-              approved: false,
-              decidedBy: 'USER',
-              reasoning: `Approval timed out after ${this.approvalTimeoutMs}ms — denied for safety`,
-            });
-          }
-        }, this.approvalTimeoutMs);
-        // Don't keep the event loop alive solely for this timer.
-        timer.unref?.();
-      }
-
       signal?.addEventListener('abort', onAbort, { once: true });
-      // Emit event so cascade.ts / REPL can pick it up
-      // Whether this run has a checkpoint, so the question can say truly
-      // whether /undo could take the change back.
-      req.undoable = this.undoable;
-      this.emit('permission:user-required', req);
+      // The review has its own deadline. The person's clock starts only
+      // when the question is shown, and a withdrawn question stays gone.
+      const ask = (summary?: string) => {
+        if (this.pendingUserDecisions.get(req.id) !== wrappedResolver) return;
+        if (this.approvalTimeoutMs > 0 && Number.isFinite(this.approvalTimeoutMs)) {
+          timer = setTimeout(() => {
+            if (this.pendingUserDecisions.delete(req.id)) {
+              wrappedResolver({
+                requestId: req.id, approved: false, decidedBy: 'USER',
+                reasoning: `Approval timed out after ${this.approvalTimeoutMs}ms — denied for safety`,
+              });
+            }
+          }, this.approvalTimeoutMs);
+          timer.unref?.();
+        }
+        req.undoable = this.undoable;
+        if (summary) req.commandSummary = summary;
+        this.emit('permission:user-required', req, pending.signal);
+      };
+      if (!review) { ask(); return; }
+      void review(req.toolName, req.input, pending.signal).then(ask, () => ask());
     });
   }
 

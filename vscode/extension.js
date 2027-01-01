@@ -88,7 +88,21 @@ function register(context, vscode, connect = fetch, local = localCascade(context
   subscriptions.push(secrets.onDidChange(event => {
     if ([secretName, sessionName, keysName, searchKeys].includes(event.key)) update();
   }));
-  if (workspace.onDidChangeConfiguration) subscriptions.push(workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('cascadeAi')) update(); }));
+  // Sidebar runs have no shell. Apply the user's choice only to new terminals
+  // and read it afresh on startup, even if the sidebar is never opened.
+  const terminals = context.environmentVariableCollection;
+  function commandSummaries() {
+    if (!terminals) return;
+    const on = workspace.getConfiguration('cascadeAi').inspect('commandSummaries')?.globalValue === true;
+    if (on) terminals.replace('CASCADE_COMMAND_SUMMARIES', '1');
+    else terminals.delete('CASCADE_COMMAND_SUMMARIES');
+  }
+  if (terminals) terminals.persistent = false;
+  commandSummaries();
+  if (workspace.onDidChangeConfiguration) subscriptions.push(workspace.onDidChangeConfiguration(event => {
+    if (event.affectsConfiguration('cascadeAi.commandSummaries')) commandSummaries();
+    if (event.affectsConfiguration('cascadeAi')) update();
+  }));
   if (workspace.onDidChangeWorkspaceFolders) subscriptions.push(workspace.onDidChangeWorkspaceFolders(() => update()));
   subscriptions.push({ dispose() {
     closed = true;

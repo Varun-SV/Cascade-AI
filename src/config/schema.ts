@@ -493,6 +493,7 @@ export const CascadeConfigSchema = z.object({
    * tool's call before it comes to the user: two model calls per request.
    */
   approvalAdvice: z.boolean().optional(),
+  commandSummaries: z.boolean().optional(),
   /**
    * Boardroom plan approval: pause after the plan is produced so the user can
    * review the org chart (sections, workers, estimated cost) before any worker

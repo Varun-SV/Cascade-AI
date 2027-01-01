@@ -38,6 +38,7 @@ const DROPPED: ReadonlyArray<{ path: readonly string[]; when: (value: unknown) =
   { path: ['plugins'], when: isSet },
   // Takes away a question, or the confinement of what is run.
   { path: ['autonomy'], when: (v) => v === 'auto' },
+  { path: ['commandSummaries'], when: (v) => v === true },
   { path: ['tools', 'processJail'], when: (v) => v === 'off' },
   // Lets others start tasks: a dashboard with no sign-in, open to the network, or signing with a key its author knows.
   { path: ['dashboard', 'auth'], when: (v) => v === false },

@@ -31,7 +31,6 @@ function TierStep({ icon, tier, label, isLast = false }: TierStepProps) {
           <span className={`badge badge-${tier}`}>{tier}</span>
           <span className="text-[10px] text-[var(--text-muted)] truncate">{label}</span>
         </div>
-        <p className="text-[9px] font-mono text-[var(--warning)]">⚠ Uncertain — escalated upward</p>
       </div>
       <ArrowRight size={10} className="text-[var(--text-faint)] mt-1.5 flex-shrink-0" />
     </div>
@@ -44,6 +43,7 @@ export const EscalationCard = memo(function EscalationCard({ request, onDecide }
   // Keyboard shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.repeat) return; // Holding a key for one prompt must never decide the next.
       if (e.key === 'y') onDecide(true, false);
       if (e.key === 'n') onDecide(false, false);
     };
@@ -54,11 +54,12 @@ export const EscalationCard = memo(function EscalationCard({ request, onDecide }
   const approve = useCallback((always: boolean) => onDecide(true, always), [onDecide]);
   const deny = useCallback((always: boolean) => onDecide(false, always), [onDecide]);
 
-  // Best-effort single display value for the tool's target
-  const targetDisplay =
-    (request.input['path'] as string | undefined) ??
-    (request.input['command'] as string | undefined) ??
-    JSON.stringify(request.input).slice(0, 60);
+  const commandSummary = !request.localOnly && typeof request.commandSummary === 'string' && request.commandSummary;
+  const command = request.toolName === 'shell' || request.toolName === 'git';
+  const { command: raw, ...rest } = request.input;
+  const shell = request.toolName === 'shell' && typeof raw === 'string';
+  const targetDisplay = shell ? raw : command ? JSON.stringify(request.input) :
+    (request.input['path'] as string | undefined) ?? (raw as string | undefined) ?? JSON.stringify(request.input).slice(0, 60);
 
   return (
     <div
@@ -68,7 +69,7 @@ export const EscalationCard = memo(function EscalationCard({ request, onDecide }
       aria-labelledby="escalation-title"
     >
       <div
-        className="w-full max-w-[460px] glass-elevated rounded-[var(--radius-lg)] shadow-dialog animate-fade-in-up"
+        className="w-full max-w-[460px] max-h-full overflow-y-auto glass-elevated rounded-[var(--radius-lg)] shadow-dialog animate-fade-in-up"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -88,7 +89,7 @@ export const EscalationCard = memo(function EscalationCard({ request, onDecide }
               Permission required
             </h2>
             <p className="text-[10px] text-[var(--text-muted)] font-mono mt-0.5">
-              No tier could determine if this action is safe
+              Review the requested action before deciding
             </p>
           </div>
         </div>
@@ -107,7 +108,7 @@ export const EscalationCard = memo(function EscalationCard({ request, onDecide }
             {targetDisplay && (
               <>
                 <span className="text-[var(--text-faint)] text-[11px]">→</span>
-                <code className="text-[var(--text-muted)] font-mono text-[10px] truncate flex-1 min-w-0">
+                <code className={`text-[var(--text-muted)] font-mono text-[10px] flex-1 min-w-0 ${command ? 'whitespace-pre-wrap break-all' : 'truncate'}`}>
                   {targetDisplay}
                 </code>
               </>
@@ -116,6 +117,8 @@ export const EscalationCard = memo(function EscalationCard({ request, onDecide }
               <span className="ml-auto badge badge-FAILED flex-shrink-0">Dangerous</span>
             )}
           </div>
+          {shell && Object.keys(rest).length > 0 && <pre className="text-xs mt-2 whitespace-pre-wrap break-all">{JSON.stringify(rest)}</pre>}
+          {commandSummary && <p className="text-xs mt-3 break-words"><strong>AI summary</strong> <bdi>{commandSummary}</bdi></p>}
         </div>
 
         {/* Escalation trail */}
@@ -126,17 +129,9 @@ export const EscalationCard = memo(function EscalationCard({ request, onDecide }
             tier="T3"
             label={`"${request.subtaskContext}" requested this`}
           />
-          <TierStep
-            icon="🟣"
-            tier="T2"
-            label={`Section "${request.sectionContext}" evaluated — uncertain`}
-          />
-          <TierStep
-            icon="🟡"
-            tier="T1"
-            label="Full task context evaluated — uncertain"
-            isLast
-          />
+          {request.trail?.map((entry, index) => (
+            <TierStep key={index} icon={entry.tier === 'T2' ? '🟣' : '🟡'} tier={entry.tier} label={[entry.verdict, entry.reason].filter(Boolean).join(' · ')} isLast={index + 1 === request.trail?.length} />
+          ))}
 
           <div className="flex items-center gap-3 pt-3">
             <div className="w-6 h-6 rounded-full bg-[var(--accent)] flex items-center justify-center flex-shrink-0">

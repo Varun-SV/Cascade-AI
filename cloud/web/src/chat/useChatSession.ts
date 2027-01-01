@@ -11,7 +11,7 @@ import { useSaid, type Said, type UpNext } from './useSaid.js';
 import { estimateConversationTokens, contextWindowFor } from '../lib/tokens.js';
 import {
   localModelEnabled, fastAnswerModel, tierParams, extendedContext, shareLearning, thinkingLevel, setThinkingLevel, type ThinkingLevel,
-  maxTokensPerRun, maxCostPerRunUsd, rememberSessions, defaultRoutingBias, defaultWebSearch,
+  maxTokensPerRun, maxCostPerRunUsd, rememberSessions, commandSummaries, defaultRoutingBias, defaultWebSearch,
 } from '../lib/prefs.js';
 import { refreshPendingMedia } from '../lib/pendingMedia.js';
 import { promptTooLargeError, payloadTooLargeError } from '../lib/limits.js';
@@ -378,6 +378,7 @@ export interface ToolApproval {
   requestId: string;
   toolName: string;
   input: Record<string, unknown>;
+  commandSummary?: string;
   description?: string;
   isDangerous?: boolean;
 }
@@ -512,6 +513,8 @@ export function useChatSession(
   onFirstTurnConversation?: (conversationId: string, workspaceDeviceId: string | undefined, runId: string) => void,
   /** The project a chat started now goes in, read when its first message is sent. */
   getProjectId?: () => string | undefined,
+  /** Consent to an extra model call belongs to the account that gave it. */
+  userId?: string,
 ) {
   const projectGetterRef = useRef(getProjectId);
   projectGetterRef.current = getProjectId;
@@ -3196,6 +3199,7 @@ export function useChatSession(
             // On Auto the run asks for one when the request needs it. A fast answer runs nothing.
             ...(fast && sandbox === 'auto' ? {} : { sandbox, sandboxCan }),
             fastAnswerModel: fast ? (fastAnswerModel() || undefined) : undefined,
+            ...(fast || !commandSummaries(userId) ? {} : { commandSummaries: true }),
             // Advanced per-tier generation params (omitted when none are set,
             // and moot for a fast answer, which is a single direct call).
             tierParams: fast ? undefined : (() => { const tp = tierParams(); return Object.keys(tp).length ? tp : undefined; })(),
@@ -3475,7 +3479,7 @@ export function useChatSession(
         emitRun();
       }
     },
-    [socket, busy, conversationId, providers, skillId, routingMode, forceTier, thinking, webSearch, browserMode, webSearchConfig, messages, reloadActivePath, cancelPendingSend],
+    [socket, busy, conversationId, providers, skillId, routingMode, forceTier, thinking, webSearch, browserMode, webSearchConfig, messages, reloadActivePath, cancelPendingSend, userId],
   );
 
   const send = useCallback((input: SendInput) => runChat(input.prompt, input.attachments, true, input.fast, undefined, input.waited), [runChat]);

@@ -7,6 +7,44 @@ const config = (): CascadeConfig => ({ providers: [{ type: 'anthropic', apiKey: 
 const item = (id: string) => findSetting(id)!;
 
 describe('settings', () => {
+  it('opens provider forms by name and never echoes a key supplied on the command line', () => {
+    for (const name of ['azure', 'openai-compatible']) {
+      const entry = item(name);
+      expect(entry).toMatchObject({ section: 'models', kind: 'endpoint' });
+      expect(findSetting('key.' + name)).toBe(entry);
+      expect(parseValue(entry, 'private').ok).toBe(false);
+      for (const id of [name, 'key.' + name]) {
+        expect(redactSecrets('/settings ' + id + ' https://host.example private')).toBe('/settings ' + id + ' ••••');
+      }
+      const c = validateConfig({ providers: [] });
+      const bad = tryChange(c, entry, { apiKey: 'private', baseUrl: 'not an endpoint' });
+      expect(bad.ok).toBe(false);
+      expect(JSON.stringify(bad)).not.toContain('private');
+      expect(c.providers).toEqual([]);
+    }
+  });
+
+  it('command reviews are opt-in, with the terminal default overridden by an explicit CLI choice', () => {
+    const saved = process.env['CASCADE_COMMAND_SUMMARIES'];
+    try {
+      const c = validateConfig({ providers: [], theme: 'cascade' });
+      const summaries = item('commandSummaries');
+      delete process.env['CASCADE_COMMAND_SUMMARIES'];
+      expect(summaries.get!(c)).toBe(false);
+      process.env['CASCADE_COMMAND_SUMMARIES'] = '1';
+      expect(summaries.get!(c)).toBe(true);
+      expect(c.commandSummaries).toBeUndefined();
+      summaries.set!(c, false);
+      expect(summaries.get!(validateConfig(c))).toBe(false);
+      summaries.set!(c, true);
+      expect(validateConfig(c).commandSummaries).toBe(true);
+      expect(c.approvalAdvice).toBeUndefined();
+    } finally {
+      if (saved === undefined) delete process.env['CASCADE_COMMAND_SUMMARIES'];
+      else process.env['CASCADE_COMMAND_SUMMARIES'] = saved;
+    }
+  });
+
   it('every setting has a known section, a unique id and words for a person', () => {
     const ids = SETTINGS.map((s) => s.id);
     expect(new Set(ids).size).toBe(ids.length);

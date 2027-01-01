@@ -24,6 +24,16 @@ class FakeSocket {
 }
 
 describe('buildCloudConfig', () => {
+  it('only enables command summaries on a true boolean from the run settings', () => {
+    const run = { prompt: 'explain', providers: [{ type: 'openai' }] };
+    const enabled = parseChatRunPayload({ ...run, commandSummaries: true });
+    expect(enabled.commandSummaries).toBe(true);
+    expect(buildCloudConfig([], 0.5, { commandSummaries: enabled.commandSummaries }).commandSummaries).toBe(true);
+    expect(buildCloudConfig([], 0.5).commandSummaries).toBeFalsy();
+    expect(buildCloudConfig([], 0.5, { commandSummaries: false }).commandSummaries).toBeFalsy();
+    expect(() => parseChatRunPayload({ ...run, commandSummaries: 'true' })).toThrow();
+  });
+
   it('never enables shell/file/git — only web_search and web_fetch', () => {
     const config = buildCloudConfig([], 0.5);
     const registry = new ToolRegistry(config.tools as ConstructorParameters<typeof ToolRegistry>[0], '/tmp');

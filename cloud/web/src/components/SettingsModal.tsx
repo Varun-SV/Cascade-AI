@@ -12,6 +12,7 @@ import {
   fastAnswerModel, setFastAnswerModel, tierParams, setTierParams, MAX_TIER_MAX_TOKENS,
   extendedContext, setExtendedContext, shareLearning, setShareLearning,
   rememberSessions, setRememberSessions,
+  commandSummaries, setCommandSummaries,
   maxTokensPerRun, setMaxTokensPerRun, maxCostPerRunUsd, setMaxCostPerRunUsd,
   defaultRoutingBias, setDefaultRoutingBias,
   defaultWebSearch, setDefaultWebSearch,
@@ -175,6 +176,8 @@ export default function SettingsModal({
   const [extCtx, setExtCtx] = useState<ExtendedContextPref>(() => extendedContext());
   const [share, setShare] = useState<boolean>(() => shareLearning());
   const [remember, setRemember] = useState<boolean>(() => rememberSessions());
+  // Read the same stored value as the next run, even if a write failed.
+  const [summarySave, setSummarySave] = useState<{ account: string; ok: boolean }>();
   const [maxRunTokens, setMaxRunTokens] = useState<number>(() => maxTokensPerRun());
   const [maxRunCost, setMaxRunCost] = useState<number>(() => maxCostPerRunUsd());
   const [routingBias, setRoutingBias] = useState<RoutingBias>(() => defaultRoutingBias());
@@ -411,6 +414,17 @@ export default function SettingsModal({
 
         {tab === 'advanced' && (
           <>
+            <Row
+              title="Command summaries"
+              subtitle="When a shell or Git command needs your approval, a separate reviewer explains its effects and risks. This sends the command to your configured model for an extra model call that may cost money. Check the original command before deciding, on the paired computer when using one."
+              right={
+                <Toggle label="Command summaries" on={commandSummaries(user.id)} disabled={!user.id}
+                  onChange={(on) => setSummarySave({ account: user.id, ok: setCommandSummaries(user.id, on) })} />
+              }
+            />
+            {summarySave && summarySave.account === user.id && !summarySave.ok && (
+              <p role="alert" className="my-1 text-xs text-danger-300">Could not save command summaries. Check browser storage and try again.</p>
+            )}
             <p className="m-0 flex items-center gap-1.5 pt-2 text-[11.5px] font-medium tracking-[0.02em] text-ink-500">
               <SlidersHorizontal size={12} /> Model parameters
             </p>

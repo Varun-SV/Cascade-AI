@@ -268,6 +268,7 @@ export function applySettingsPayload(
       return Number.isFinite(n) && n >= min && n <= max ? n : undefined;
     };
     if (a['autonomy'] === 'manual' || a['autonomy'] === 'auto') config.autonomy = a['autonomy'];
+    if (typeof a['commandSummaries'] === 'boolean') config.commandSummaries = a['commandSummaries'];
     if (['never', 'complex', 'all', 'always'].includes(a['planApproval'] as string)) config.planApproval = a['planApproval'] as CascadeConfig['planApproval'];
     // Floor is the SCHEMA's (`z.number().int().min(1000)`), not zero: a 0 here
     // saved a config that failed validation on the next load.
@@ -404,6 +405,7 @@ export function settingsSnapshot(config: CascadeConfig): SettingsSnapshot {
     })(),
     advanced: {
       autonomy: config.autonomy,
+      commandSummaries: config.commandSummaries,
       planApproval: config.planApproval,
       approvalTimeoutMs: config.approvalTimeoutMs,
       t3Execution: config.t3Execution,

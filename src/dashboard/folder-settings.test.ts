@@ -73,6 +73,25 @@ describe('after another folder was opened', () => {
   }
   const task = (over: object) => ({ id: 't', name: 'Nightly', prompt: 'Look at it', cronExpression: '0 0 * * *', enabled: true, createdAt: '', ...over });
 
+  it('withdraws an expired approval from the session without accepting a late reply', async () => {
+    const { server } = await opened();
+    const closed = vi.spyOn(server['socket'], 'broadcastToRoom').mockImplementation(() => {});
+    const waiting = new AbortController();
+    const reply = server['makeApprovalCallback']('chat')({
+      id: 'one', tierId: 'T3', isDangerous: true, description: 'test', toolName: 'shell', input: {},
+    }, waiting.signal);
+    waiting.abort();
+    expect(closed).toHaveBeenCalledWith(['session:chat'], 'permission:closed', { sessionId: 'chat', requestId: 'one' });
+    expect(server['pendingApprovals'].has('one')).toBe(false);
+    expect(await reply).toEqual({ approved: false, always: false });
+  });
+
+  it('marks scheduled runs as noninteractive so command summaries are never generated for unattended approvals', async () => {
+    const { b, server } = await opened();
+    await expect(server.runScheduledTask(task({ workspacePath: b.dir }))).rejects.toThrow('far enough');
+    expect(Cascade.prototype.run).toHaveBeenCalledWith(expect.objectContaining({ interactiveApprovals: false }));
+  });
+
   it('a task scheduled in the one before still runs by that one\'s settings, as they are saved then', async () => {
     const { a, b, server, ran } = await opened();
     await a.manager.updateConfig({ budget: { ...a.manager.getConfig().budget, maxCostPerRunUsd: 3 } } as Partial<CascadeConfig>);

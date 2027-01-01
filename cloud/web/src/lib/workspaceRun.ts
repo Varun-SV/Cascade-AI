@@ -156,6 +156,14 @@ export interface ChangeOp {
 
 export interface ChangedFile { path: string; ops: ChangeOp[] }
 
+interface WaitingCall {
+  tool: string;
+  worker?: string;
+  /** Review and completion notices use the device call id, even when two workers share a name. */
+  reviewId?: string;
+  commandSummary?: string;
+}
+
 export interface WorkspaceRunView {
   runId: string;
   label: string;
@@ -165,7 +173,7 @@ export interface WorkspaceRunView {
   /** A tool call is waiting for the user's answer on their computer: the first of `waiting`. */
   waitingTool?: string;
   /** Every call waiting there, by the worker that made it (a worker runs one call at a time). */
-  waiting?: Array<{ tool: string; worker?: string }>;
+  waiting?: WaitingCall[];
   changes: ChangedFile[];
   /** "[Files in the workspace changed since you read them: …]" lines, newest last. */
   notes: string[];
@@ -173,7 +181,8 @@ export interface WorkspaceRunView {
 
 export type WorkspaceEvent =
   | { type: 'attached'; runId: string; label: string; device: { id: string; name: string } }
-  | { type: 'waiting'; runId: string; tool: string; worker?: string }
+  | { type: 'waiting'; runId: string; tool: string; worker?: string; reviewId?: string }
+  | { type: 'review'; runId: string; reviewId: string; commandSummary?: string; ended?: boolean }
   | { type: 'detached'; runId: string; reason?: string }
   | { type: 'call'; runId: string; id: string; tool: string; change: { kind: ChangeKind; path: string; content?: string; oldString?: string; newString?: string; truncated?: boolean } }
   | { type: 'result'; runId: string; id: string; tool: string; ok: boolean; note?: string; worker?: string };
@@ -206,7 +215,15 @@ export function parseWorkspaceEvent(type: WorkspaceEvent['type'], raw: unknown):
   if (type === 'waiting') {
     const tool = str(raw['tool'], 60);
     const worker = str(raw['worker'], 64);
-    return tool ? { ...base, event: { type, runId, tool, ...(worker ? { worker } : {}) } } : null;
+    const reviewId = str(raw['reviewId'], 64);
+    return tool ? { ...base, event: { type, runId, tool, ...(worker ? { worker } : {}), ...(reviewId ? { reviewId } : {}) } } : null;
+  }
+  if (type === 'review') {
+    const reviewId = str(raw['reviewId'], 64);
+    if (!reviewId) return null;
+    if (raw['ended'] === true) return { ...base, event: { type, runId, reviewId, ended: true } };
+    const commandSummary = str(raw['commandSummary'], 400);
+    return commandSummary ? { ...base, event: { type, runId, reviewId, commandSummary } } : null;
   }
   if (type === 'detached') {
     const reason = str(raw['reason'], 300);
@@ -258,10 +275,16 @@ export function applyWorkspaceEvent(view: WorkspaceRunView | undefined, e: Works
   switch (e.type) {
     case 'waiting': {
       if (view.status !== 'attached') return view;
-      // A worker waits on one call at a time: the same worker's wait again (a replay after
-      // a reconnect) is the one already held.
-      if (e.worker && (view.waiting ?? []).some((w) => w.worker === e.worker)) return view;
-      return withWaiting(view, [...(view.waiting ?? []), { tool: e.tool, ...(e.worker ? { worker: e.worker } : {}) }]);
+      // A replay must keep a review already received.
+      const waits = view.waiting ?? [];
+      if (waits.some((w) => e.reviewId ? w.reviewId === e.reviewId : !w.reviewId && e.worker && w.worker === e.worker)) return view;
+      return withWaiting(view, [...waits, { tool: e.tool, ...(e.worker ? { worker: e.worker } : {}), ...(e.reviewId ? { reviewId: e.reviewId } : {}) }]);
+    }
+    case 'review': {
+      const waits = view.waiting ?? [];
+      if (!waits.some((w) => w.reviewId === e.reviewId)) return view;
+      if (e.ended) return withWaiting(view, waits.filter((w) => w.reviewId !== e.reviewId));
+      return withWaiting(view, waits.map((w) => w.reviewId === e.reviewId ? { ...w, commandSummary: e.commandSummary } : w));
     }
     case 'detached': {
       const { waitingTool: _w, waiting: _ws, ...rest } = view;
@@ -288,8 +311,9 @@ export function applyWorkspaceEvent(view: WorkspaceRunView | undefined, e: Works
       // Only the call that finished stops waiting: by its worker, which runs one call at a
       // time, or (from a server that doesn't say) the first waiting call of the same tool.
       const waits = view.waiting ?? [];
-      let at = e.worker ? waits.findIndex((w) => w.worker === e.worker) : -1;
-      if (at < 0) at = waits.findIndex((w) => w.tool === e.tool && (!e.worker || !w.worker));
+      // A reviewed command is cleared only by the notice for its exact id.
+      let at = e.worker ? waits.findIndex((w) => !w.reviewId && w.worker === e.worker) : -1;
+      if (at < 0) at = waits.findIndex((w) => !w.reviewId && w.tool === e.tool && (!e.worker || !w.worker));
       let next: WorkspaceRunView = at < 0 ? view : withWaiting(view, waits.filter((_, i) => i !== at));
       // The call is settled: it changed the file, or it changed nothing.
       next = { ...next, changes: next.changes.map((f) => (f.ops.some((o) => o.id === e.id) ? { ...f, ops: f.ops.map((o) => (o.id === e.id ? (e.ok ? { ...o, done: true } : { ...o, failed: true }) : o)) } : f)) };
@@ -300,7 +324,7 @@ export function applyWorkspaceEvent(view: WorkspaceRunView | undefined, e: Works
 }
 
 /** A view with these calls waiting, and the notice showing the first. */
-function withWaiting(view: WorkspaceRunView, waiting: Array<{ tool: string; worker?: string }>): WorkspaceRunView {
+function withWaiting(view: WorkspaceRunView, waiting: WaitingCall[]): WorkspaceRunView {
   const { waitingTool: _w, waiting: _ws, ...rest } = view;
   return waiting.length ? { ...rest, waiting, waitingTool: waiting[0]!.tool } : rest;
 }

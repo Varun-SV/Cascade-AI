@@ -108,11 +108,12 @@ describe('a run with someone watching', () => {
     const emit = vi.fn();
     const { callback, onDecision } = makeApprovalCallback({ interactive: true, conversationId: 'c1', emit });
     const cb = callback as unknown as (r: Record<string, unknown>) => Promise<{ approved: boolean }>;
-    const plain = cb({ id: 'req-1', toolName: 'shell', input: { command: 'ls' } });
-    const local = cb({ id: 'req-2', toolName: 'shell', input: { command: 'echo TOP-SECRET-PLAN' }, localOnly: true });
+    const plain = cb({ id: 'req-1', toolName: 'shell', input: { command: 'ls' }, commandSummary: 'Lists files.' });
+    const local = cb({ id: 'req-2', toolName: 'shell', input: { command: 'echo TOP-SECRET-PLAN' }, localOnly: true, commandSummary: 'Repeats TOP-SECRET-PLAN.' });
     await new Promise((r) => setTimeout(r, 10));
     const sent = emit.mock.calls.filter((c) => c[0] === 'permission:user-required').map((c) => c[1] as Record<string, unknown>);
     expect(sent.find((p) => p['id'] === 'req-1')?.['input']).toEqual({ command: 'ls' });
+    expect(sent.find((p) => p['id'] === 'req-1')?.['commandSummary']).toBe('Lists files.');
     const withheld = sent.find((p) => p['id'] === 'req-2')!;
     expect(withheld['toolName']).toBe('shell');
     expect(JSON.stringify(withheld)).not.toContain('TOP-SECRET-PLAN');

@@ -87,10 +87,11 @@ export interface WorkspaceExecutor {
   /** The allowed tools, with the schemas this machine's registry gives them. */
   definitions(): ToolDefinition[];
   /**
-   * One call. `waiting` is called when it waits for the person's answer. `worker` is
+   * One call. The signal to `waiting` ends when the question closes, even
+   * if the command itself will still be running for a while. `worker` is
    * who asks: the machine tells each worker which files it read have changed since.
    */
-  run(tool: string, input: Record<string, unknown>, opts: { signal: AbortSignal; waiting?: () => void; worker?: string }): Promise<CallOutcome>;
+  run(tool: string, input: Record<string, unknown>, opts: { signal: AbortSignal; waiting?: (prompt?: AbortSignal) => void; worker?: string }): Promise<CallOutcome>;
   /** The session is over: the checkpoint is closed, so the run's changes can be undone. */
   finish(): Promise<void>;
 }
@@ -227,7 +228,7 @@ export function createWorkspaceExecutor(opts: WorkspaceExecutorOptions): Workspa
     },
   };
 
-  async function runCall(tool: string, input: Record<string, unknown>, { signal, waiting }: { signal: AbortSignal; waiting?: () => void; worker?: string }): Promise<CallOutcome> {
+  async function runCall(tool: string, input: Record<string, unknown>, { signal, waiting }: Parameters<WorkspaceExecutor['run']>[2]): Promise<CallOutcome> {
     if (finished) return { ok: false, error: 'The workspace session is over.' };
     if (!allowed.has(tool as never)) return { ok: false, error: `${tool} is not allowed on this machine for this run.` };
     if (signal.aborted) return { ok: false, error: `${tool} was not run: the run withdrew it.` };
@@ -260,13 +261,17 @@ export function createWorkspaceExecutor(opts: WorkspaceExecutorOptions): Workspa
         }
       }
       if (risk.level === 'risky' || !undoable || askAlways) {
-        waiting?.();
+        // A checkpoint can outlive the request.
+        if (signal.aborted) return { ok: false, error: `${tool} was not run: the run withdrew it.` };
+        const prompt = new AbortController();
+        waiting?.(prompt.signal);
         // Withdrawn while the question is open: the call ends now, whatever the question does.
         const withdrawn = new Promise<false>((resolve) => {
           if (signal.aborted) resolve(false); else signal.addEventListener('abort', () => resolve(false), { once: true });
         });
         let yes = false;
         try { yes = await Promise.race([opts.ask({ tool, input, risk, signal }), withdrawn]); } catch { yes = false; }
+        finally { prompt.abort(); }
         if (signal.aborted) return { ok: false, error: `${tool} was not run: the run withdrew it.` };
         if (!yes) {
           log(`declined ${tool}: ${risk.reason}`);

@@ -28,6 +28,10 @@ export type WorkspaceSocket = Pick<WebSocket, 'send' | 'close' | 'readyState'> &
   on(event: 'close' | 'error', fn: () => void): unknown;
 };
 
+type WaitingCommand = { id: string; tool: string; input: Record<string, unknown>; signal: AbortSignal };
+/** A device that can report the end of the question supplies a signal. */
+type WaitingCall = { id: string; tool: string; worker?: string; signal?: AbortSignal };
+
 export interface RemoteWorkspace {
   /** Whether this connection sent a script or deletion that the sandbox may have tracked. */
   readonly scriptCalled?: boolean;
@@ -38,7 +42,9 @@ export interface RemoteWorkspace {
   /** Resolves with why, once the workspace is gone. It is never resumed. */
   readonly closed: Promise<string>;
   /** Told when a call waits for the person's answer on the machine. */
-  onWaiting(fn: (call: { id: string; tool: string; worker?: string }) => void): void;
+  onWaiting(fn: (call: WaitingCall) => void): void;
+  /** Private to the run's reviewer. The ordinary waiting notice never includes command input. */
+  onCommandWaiting?(fn: (call: WaitingCommand) => void): void;
   /**
    * A call the server makes itself, never one of the run's tools: a file write it does for
    * the run, or a service only some workspaces answer (a browser sandbox's `_snapshot`,
@@ -72,8 +78,9 @@ export interface RemoteWorkspaceOptions {
 export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspaceOptions = {}): Promise<RemoteWorkspace> {
   const callTimeoutMs = opts.callTimeoutMs ?? CALL_TIMEOUT_MS;
   return new Promise((resolveOpen, rejectOpen) => {
-    const pending = new Map<string, { tool: string; worker?: string; resolve(out: CallResult): void; reject(e: Error): void }>();
-    const waiters: ((call: { id: string; tool: string }) => void)[] = [];
+    const pending = new Map<string, { tool: string; worker?: string; waiting?: boolean; prompt?: AbortController; review?: () => void; resolve(out: CallResult): void; reject(e: Error): void }>();
+    const waiters: ((call: WaitingCall) => void)[] = [];
+    let reviewer: ((call: WaitingCommand) => void) | undefined;
     let over = false;
     let opened = false;
     let scriptCalled = false;
@@ -98,13 +105,20 @@ export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspa
       if (pending.size >= MAX_IN_FLIGHT) { reject(new Error('Too many calls at once on the workspace; try again when one has finished.')); return; }
       let body: string;
       const id = randomBytes(12).toString('base64url');
-      try { body = JSON.stringify({ v: WORKSPACE_PROTOCOL, t: 'call', id, tool, input, ...(worker ? { worker } : {}) } satisfies ServerRunFrame); } catch { reject(new Error(`${tool}: its input could not be sent.`)); return; }
+      const explain = reviewer;
+      const prompt = explain && !opts.approved ? new AbortController() : undefined;
+      try { body = JSON.stringify({ v: WORKSPACE_PROTOCOL, t: 'call', id, tool, input, ...(worker ? { worker } : {}), ...(prompt ? { watchApproval: true } : {}) } satisfies ServerRunFrame); } catch { reject(new Error(`${tool}: its input could not be sent.`)); return; }
       if (Buffer.byteLength(body) > MAX_INPUT_BYTES) { reject(new Error(`${tool}: its input is too large to send to the workspace.`)); return; }
-      const done = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); pending.delete(id); };
+      // Keep the exact serialized input the run sent. Neither a later edit nor a
+      // device status frame can supply a different command for the reviewer.
+      const review = explain && prompt && (tool === 'shell' || tool === 'git') ? () => {
+        explain({ id, tool, input: JSON.parse(body).input, signal: prompt.signal });
+      } : undefined;
+      const done = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); pending.delete(id); prompt?.abort(); };
       const onAbort = (): void => { done(); send({ v: WORKSPACE_PROTOCOL, t: 'cancel', id }); reject(new Error(`${tool} was cancelled.`)); };
       const timer = setTimeout(() => { done(); send({ v: WORKSPACE_PROTOCOL, t: 'cancel', id }); reject(new Error(`${tool} took too long on the workspace and was cancelled.`)); }, callTimeoutMs);
       signal?.addEventListener('abort', onAbort, { once: true });
-      pending.set(id, { tool, ...(worker ? { worker } : {}), resolve: (out) => { done(); resolve(out); }, reject: (e) => { done(); reject(e); } });
+      pending.set(id, { tool, prompt, review, ...(worker ? { worker } : {}), resolve: (out) => { done(); resolve(out); }, reject: (e) => { done(); reject(e); } });
       if (tool === 'shell' || tool === 'run_code' || tool === 'file_delete') scriptCalled = true;
       socket.send(body);
     });
@@ -123,6 +137,7 @@ export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspa
           tools: f.tools.map((d) => new RemoteWorkspaceTool(d, call, { ...(opts.where ? { where: opts.where } : {}), approved: opts.approved === true })),
           closed,
           onWaiting: (fn) => { waiters.push(fn); },
+          onCommandWaiting: (fn) => { reviewer = fn; },
           request: (tool, input, signal) => call(tool, input, signal).then((r) => r.output),
           close: (reason = 'the run is over') => end(reason),
         });
@@ -131,7 +146,21 @@ export function openRemoteWorkspace(socket: WorkspaceSocket, opts: RemoteWorkspa
       if (!opened) { end('the machine answered before opening the workspace'); return; }
       const p = pending.get(f.id);
       if (!p) return; // cancelled, or timed out, before it answered
-      if (f.t === 'status') { for (const w of waiters) w({ id: f.id, tool: p.tool, ...(p.worker ? { worker: p.worker } : {}) }); return; }
+      if (f.t === 'status' || f.t === 'approval') {
+        // The result can follow the answer by minutes. End only the prompt
+        // now, and leave the call alive to deliver its eventual result.
+        if (f.t === 'approval' && !f.open) { p.prompt?.abort(); return; }
+        if (p.waiting || p.prompt?.signal.aborted) return;
+        p.waiting = true;
+        // A legacy device sends status even for an automatic answer. Keep
+        // its ordinary waiting notice, but never start a review from it.
+        const signal = f.t === 'approval' ? p.prompt?.signal : undefined;
+        for (const w of waiters) w({ id: f.id, tool: p.tool, ...(p.worker ? { worker: p.worker } : {}), ...(signal ? { signal } : {}) });
+        if (signal && !signal.aborted) {
+          try { p.review?.(); } catch { /* Advice never decides a call. */ }
+        }
+        return;
+      }
       if (f.ok) p.resolve({ output: f.output, ...(f.changed ? { changed: f.changed } : {}) }); else p.reject(new Error(f.error));
     });
     socket.on('close', () => end('the workspace connection closed'));

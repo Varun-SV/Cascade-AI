@@ -66,6 +66,7 @@ This is about cascadeai.in, where Cascade runs unless you change it. **On this c
 - A request stops at 50 cents, unless you set another limit under **Settings → Costs**. A big file, or a question about a large project, can need more. There you can also limit what all runs of a day cost together.
 - **Never want to pay for keys?** On this computer, tick only **ChatGPT plan** under **Settings → Models**. Then nothing else is used, even where it is set up.
 - **As in the terminal** in the settings means: what Cascade is set to on this computer holds. **Automatic** goes before it, for VS Code only.
+- **Settings → Advanced → Explain risky commands** is off by default. Turn it on and open a new VS Code terminal with Cascade CLI 1.9.3 or later. Cascade can send a shell or Git command to your configured model for a short explanation before you decide whether to allow it. Your provider may charge for this. An explicit CLI setting takes priority. Sidebar chat remains read-only, whether it runs locally or online.
 
 ## If something does not work
 

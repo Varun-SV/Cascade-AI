@@ -290,6 +290,11 @@ Cascade is **bring your own keys**: it never resells model access.
 
 Models are discovered from each provider, so new releases compete in routing without a Cascade update.
 
+**CLI provider setup** is available in `/settings` → **Models & keys**. Enter keys in the masked fields so they stay out of your chat history.
+
+- `/settings azure` opens **Azure OpenAI**. Enter the resource URL, deployment name, optional API version and API key. Repeat for another deployment.
+- `/settings openai-compatible` opens **OpenAI-compatible**. Enter the base URL including the API path, such as `http://localhost:8080/v1`. A local service can use a blank key. To update an existing key, enter the same address and the new key. The panel supports one compatible address and keeps its key tied to that address.
+
 **Your OpenRouter account (everywhere).** You allow Cascade there, and it gets a key of its own: your browser fetches it on the web, your computer in the terminal and the desktop app. While you have never bought credits, Cascade uses free models only and nothing is ever billed. With credits it prefers the same models as with the makers' own keys. What you ask goes to OpenRouter and on to whoever runs the model; those who run free models may keep it and train on it, as far as [your privacy settings there](https://openrouter.ai/settings/privacy) let them.
 
 **Your ChatGPT plan (CLI, desktop, and VS Code [on this computer](vscode/README.md#run-on-this-computer)).** With a paid ChatGPT plan you can run eligible requests on it instead of an API key. `cascade chatgpt signin` opens your browser (OpenAI's own sign-in; Cascade registers its own client and never reads another tool's login). Before it does, Cascade says what the sign-in gives it and where that stays ([privacy notice](PRIVACY.md)). `cascade chatgpt status` shows the account and when its token expires, `accounts` switches between several, and `signout` revokes the session. On a machine with no browser, sign in on that machine: connect with `ssh -L 1455:127.0.0.1:1455 <host>`, run `cascade chatgpt signin` there and open the printed link in your own browser. A sign-in is never copied between machines. The models are the ones your account offers. Plus has a five-hour limit shared with every app you use your plan in; when you reach a limit Cascade tells you and links to *Manage usage* (chatgpt.com/settings/usage), and never switches to another billing path by itself. **Not available in the web app**: OpenAI's Sign in with ChatGPT terms require the tokens to stay on the user's own machine and the requests to come from a runtime only that user controls, which a hosted server is not. Cascade never makes background requests on your plan. Tokens live in `~/.cascade-ai/chatgpt-accounts.json` (mode 0600), not in the keys file and not in sync.
@@ -552,6 +557,14 @@ Dangerous tools ask for approval before they run (`tools.requireApprovalFor`, de
 - writing a file a checkpoint doesn't record.
 
 The question says who asks, exactly what, why, and whether `/undo` can take it back. Budget caps remain the hard stop.
+
+**Command summaries** add a short AI explanation to shell and Git commands that need your approval in Auto or Manual mode. Check the command itself before you decide. The reviewer has no tools and cannot approve or run anything.
+
+- In desktop or web settings, open **Advanced** and turn on **Command summaries**. If you use a paired computer, update its desktop app or CLI to 1.9.3 or later. The explanation appears on the web while you approve or deny on the computer.
+- In the CLI, use **/settings → Autonomy & approvals** or `/settings commandSummaries on`. Use `off` to disable it.
+- In VS Code, **Advanced → Explain risky commands** sets the default for Cascade CLI in new integrated terminals. An explicit CLI setting takes priority. Sidebar chat remains read-only.
+
+This is off by default. A review sends the proposed command and any supplied working directory to a configured model and may cost extra. Local-only work and commands with detected credentials skip review. Avoid putting secrets in commands. If no explanation is available within four seconds, the normal approval prompt works as usual.
 
 ### Privacy paths and the process jail
 

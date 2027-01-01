@@ -56,6 +56,46 @@ function mount(c: CascadeConfig, opts: { section?: 'models' | 'autonomy' | 'acco
 }
 
 describe('/settings panel', { timeout: 30_000 }, () => {
+  it('sets up Azure OpenAI from Models & keys in one change and masks the key', async () => {
+    const c = config();
+    const p = mount(c);
+    try {
+      expect(await p.until('Models & keys')).toContain('Azure OpenAI');
+      expect(p.frame()).toContain('OpenAI-compatible');
+      p.burst('/', 'azure', '\r');
+      expect(await p.until('Endpoint URL')).toContain('Endpoint URL');
+      p.burst('https://example.openai.azure.com', '\r', 'research', '\r', '2024-10-21', '\r');
+      expect(await p.until('API key')).toContain('API key');
+      p.burst('fixture', '1234');
+      expect(await p.until('•••••••••••')).not.toContain('fixture');
+      expect(p.changes).toEqual([]);
+      await p.press('\r');
+      expect(await p.until('Azure OpenAI saved')).not.toContain('fixture1234');
+      expect(p.changes).toHaveLength(1);
+      expect(c.providers).toContainEqual(expect.objectContaining({
+        type: 'azure', deploymentName: 'research', baseUrl: expect.stringContaining('example.openai.azure.com'),
+        apiKey: 'fixture1234', apiVersion: '2024-10-21',
+      }));
+    } finally { p.unmount(); }
+  });
+
+  it('can cancel a compatible setup or save a local endpoint with no API key', async () => {
+    const c = config();
+    const p = mount(c);
+    try {
+      expect(await p.until('Models & keys')).toContain('OpenAI-compatible');
+      p.burst('/', 'openai-compatible', '\r', 'https://service.example/v1', '\r', 'cancel-me');
+      expect(await p.until('•••••••••')).not.toContain('cancel-me');
+      await p.press('\x1b');
+      expect(p.changes).toEqual([]);
+      p.burst('\r', 'http://localhost:8080/v1', '\r', '\r');
+      expect(await p.until('OpenAI-compatible saved')).toContain('OpenAI-compatible saved');
+      expect(c.providers).toContainEqual(expect.objectContaining({ type: 'openai-compatible', baseUrl: 'http://localhost:8080/v1' }));
+      expect(JSON.stringify(c)).not.toContain('cancel-me');
+      expect(p.changes).toHaveLength(1);
+    } finally { p.unmount(); }
+  });
+
   it('shows a section, with keys masked', async () => {
     const p = mount(config(), { section: 'models' });
     await tick();

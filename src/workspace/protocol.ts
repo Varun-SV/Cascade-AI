@@ -76,12 +76,15 @@ export const MAX_CHANGED = 50;
 export const MAX_CHANGED_PATH_CHARS = 512;
 
 export type ServerRunFrame =
-  | { v: 1; t: 'call'; id: string; tool: string; input: Record<string, unknown>; worker?: string }
+  | { v: 1; t: 'call'; id: string; tool: string; input: Record<string, unknown>; worker?: string; watchApproval?: true }
   | { v: 1; t: 'cancel'; id: string };
 
 export type DeviceRunFrame =
   | { v: 1; t: 'ready'; tools: ToolDefinition[]; label: string }
   | { v: 1; t: 'status'; id: string; waiting: 'approval' }
+  // Only sent when the server requested watchApproval. Older peers keep
+  // using the one-way status notice, with no claim that a prompt is still open.
+  | { v: 1; t: 'approval'; id: string; open: boolean }
   | { v: 1; t: 'result'; id: string; ok: true; output: string; changed?: string[] }
   | { v: 1; t: 'result'; id: string; ok: false; error: string };
 
@@ -102,7 +105,7 @@ export function readServerFrame(raw: string): ServerRunFrame | null {
   if (f.t === 'cancel') return { v: 1, t: 'cancel', id: f.id };
   if (f.t !== 'call' || typeof f.tool !== 'string' || !isPlainObject(f.input)) return null;
   if (f.worker !== undefined && (typeof f.worker !== 'string' || !ID.test(f.worker))) return null;
-  return { v: 1, t: 'call', id: f.id, tool: f.tool, input: f.input, ...(typeof f.worker === 'string' ? { worker: f.worker } : {}) };
+  return { v: 1, t: 'call', id: f.id, tool: f.tool, input: f.input, ...(typeof f.worker === 'string' ? { worker: f.worker } : {}), ...(f.watchApproval === true ? { watchApproval: true } : {}) };
 }
 
 /** A frame from the device, if it is one of this protocol's, well formed. */
@@ -122,6 +125,7 @@ export function readDeviceFrame(raw: string): DeviceRunFrame | null {
   }
   if (typeof f.id !== 'string' || !ID.test(f.id)) return null;
   if (f.t === 'status') return f.waiting === 'approval' ? { v: 1, t: 'status', id: f.id, waiting: 'approval' } : null;
+  if (f.t === 'approval' && typeof f.open === 'boolean') return { v: 1, t: 'approval', id: f.id, open: f.open };
   if (f.t !== 'result') return null;
   if (f.ok === true && typeof f.output === 'string') {
     const changed = readChanged(f.changed);

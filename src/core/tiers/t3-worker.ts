@@ -2918,7 +2918,13 @@ ${assignment.expectedOutput}`;
           : null;
         if (check) {
           try {
-            await execFileAsync(check.cmd, check.args, { timeout: 10000, cwd: this.artifactRoot() });
+            // On desktop process.execPath is Cascade itself. Run only the
+            // checker child as Node, or each retry opens another app window.
+            const electron = process.versions.electron && check.cmd === process.execPath;
+            await execFileAsync(check.cmd, check.args, {
+              timeout: 10000, cwd: this.artifactRoot(), windowsHide: true,
+              ...(electron ? { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } } : {}),
+            });
           } catch (err: unknown) {
             const code = (err as { code?: unknown }).code;
             // The checker not being installed says nothing about the artifact.

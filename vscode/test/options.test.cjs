@@ -32,6 +32,22 @@ test('what is new changes nothing for those who set nothing, but for the skills'
   assert.deepEqual(await host().cascade(), { skills: 'auto', extended_context: true });
 });
 
+test('Advanced offers command summaries for new terminals without changing read-only sidebar requests', async () => {
+  for (const here of [true, false]) {
+    const h = host({ here });
+    const option = async () => (await h.page.view()).find(section => section.group === 'Advanced')?.items.find(item => item.name === 'commandSummaries');
+    assert.equal((await option())?.value, false);
+    assert.equal((await option()).kind, 'toggle');
+    assert.match((await option()).help, /new .*terminals/i);
+    const before = await h.cascade(false, false, here);
+    await h.page.set('commandSummaries', true);
+    assert.equal((await option()).value, true);
+    assert.deepEqual(h.targets, [1]);
+    assert.deepEqual(await h.cascade(false, false, here), before);
+    assert.equal(actionFor({ type: 'set', name: 'commandSummaries', value: 'true' }), undefined);
+  }
+});
+
 test('each setting goes along as the run takes it', async () => {
   const h = host({ values: { thinking: 'high', prefer: 'cost', automaticSkills: false, modelPlan: 'anthropic:claude-opus-5-6', modelWork: 'openai:gpt-5.4-mini', dailyLimit: 3, spendingLimit: 1, onlyUse: ['chatgpt'], extendedContext: false } });
   const all = { thinking: 'high', prefer: 'cost', models: { plan: 'anthropic:claude-opus-5-6', work: 'openai:gpt-5.4-mini' }, max_cost_usd: 1, max_cost_per_day_usd: 3 };

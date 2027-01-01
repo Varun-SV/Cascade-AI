@@ -12,6 +12,21 @@ const req = (over: Partial<Parameters<typeof ToolApprovalPrompt>[0]['approvals']
 });
 
 describe('ToolApprovalPrompt', () => {
+  it('pairs a plain-text review with the full command, never with the next question', () => {
+    const onDecide = vi.fn();
+    const command = 'echo ' + 'a'.repeat(2_000) + ' && echo end';
+    const first = req({ toolName: 'shell', input: { command }, commandSummary: 'Prints <b>text</b> twice.' });
+    const next = req({ requestId: 'req-2' });
+    const view = render(<ToolApprovalPrompt approvals={[first, next]} onDecide={onDecide} />);
+    expect(screen.getByText(/Prints <b>text<\/b> twice/)).toBeInTheDocument();
+    expect(view.container.querySelector('pre')?.textContent).toContain(command);
+    expect(onDecide).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    expect(onDecide).toHaveBeenCalledWith('req-1', false);
+    view.rerender(<ToolApprovalPrompt approvals={[next]} onDecide={onDecide} />);
+    expect(screen.queryByText(/Prints/)).toBeNull();
+  });
+
   it('shows nothing when nothing is waiting', () => {
     const { container } = render(<ToolApprovalPrompt approvals={[]} onDecide={() => {}} />);
     expect(container).toBeEmptyDOMElement();

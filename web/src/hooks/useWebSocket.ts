@@ -26,6 +26,8 @@ export interface CostUpdate {
   totalTokens?: number;
 }
 
+export type PendingPermission = PermissionRequest & { sessionId: string };
+
 // ── Hook options ───────────────────────────────
 
 interface UseWebSocketOptions {
@@ -39,7 +41,8 @@ interface UseWebSocketOptions {
   /** Called on cost:update events */
   onCostUpdate?: (data: CostUpdate) => void;
   /** Called when the server requires a human permission decision */
-  onEscalation?: (request: PermissionRequest) => void;
+  onEscalation?: (request: PendingPermission) => void;
+  onEscalationClosed?: (closed: { requestId: string; sessionId: string }) => void;
 }
 
 // ── Hook ───────────────────────────────────────
@@ -64,6 +67,7 @@ export function useWebSocket({
   onStreamToken,
   onCostUpdate,
   onEscalation,
+  onEscalationClosed,
 }: UseWebSocketOptions = {}) {
   // Reactive: causes re-render when the socket connects or disconnects
   const [socket, setSocket] = useState<Socket | null>(null);
@@ -74,10 +78,12 @@ export function useWebSocket({
   const cbStream = useRef(onStreamToken);
   const cbCost = useRef(onCostUpdate);
   const cbEscalation = useRef(onEscalation);
+  const cbClosed = useRef(onEscalationClosed);
   cbRefresh.current = onRuntimeRefresh;
   cbStream.current = onStreamToken;
   cbCost.current = onCostUpdate;
   cbEscalation.current = onEscalation;
+  cbClosed.current = onEscalationClosed;
 
   // Ref for activeSessionId so the connect handler always sees the latest value
   const activeSessionIdRef = useRef(activeSessionId);
@@ -142,8 +148,11 @@ export function useWebSocket({
       cbCost.current?.(d as CostUpdate);
     });
 
-    s.on('permission:user-required', (d: unknown) => {
-      cbEscalation.current?.(d as PermissionRequest);
+    s.on('permission:user-required', (d: PendingPermission) => {
+      cbEscalation.current?.(d);
+    });
+    s.on('permission:closed', (d: { requestId: string; sessionId: string }) => {
+      cbClosed.current?.(d);
     });
 
     s.on('peer:message', (d: unknown) => {

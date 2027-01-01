@@ -189,7 +189,24 @@ export function connectWorkspaceDevice(opts: WorkspaceDeviceOptions): WorkspaceD
         inFlight.set(f.id, ac);
         const call = executor.run(f.tool, f.input, {
           signal: ac.signal,
-          waiting: () => send({ v: WORKSPACE_PROTOCOL, t: 'status', id: f.id, waiting: 'approval' }),
+          waiting: (prompt) => {
+            if (!f.watchApproval || !prompt) {
+              send({ v: WORKSPACE_PROTOCOL, t: 'status', id: f.id, waiting: 'approval' });
+              return;
+            }
+            // The local host can answer immediately ("allow everything for
+            // this run"). Never start a paid review of such a call.
+            let open = false;
+            const timer = setTimeout(() => {
+              if (ac.signal.aborted || prompt.aborted) return;
+              open = true;
+              send({ v: WORKSPACE_PROTOCOL, t: 'approval', id: f.id, open });
+            }, 0);
+            prompt.addEventListener('abort', () => {
+              clearTimeout(timer);
+              if (open) send({ v: WORKSPACE_PROTOCOL, t: 'approval', id: f.id, open: false });
+            }, { once: true });
+          },
           ...(f.worker ? { worker: f.worker } : {}),
         });
         running.add(call);

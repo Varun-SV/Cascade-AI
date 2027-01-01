@@ -5,9 +5,15 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.9.3 - 2027-01-01
+
+### Added
+- The CLI now offers **Azure OpenAI** and **OpenAI-compatible** in **Settings → Models & keys**. You can add a deployment or configure a compatible server without repeating first-run setup.
+- Optional **Command summaries** explain what a proposed shell or Git command would do before you decide. Turn them on in Advanced settings on desktop or web, in the VS Code extension for new integrated terminals, or with `/settings commandSummaries on` in the CLI. Reviews can use a paid model and are off by default.
 
 ### Fixed
+- Checking JavaScript and TypeScript files on desktop could open extra Cascade windows, including during Second Look. The checks now run in the background.
+- Concurrent command approvals in the CLI and local dashboard now wait their turn, keeping each answer with the command you saw.
 - Clicking a file link in desktop chat could blank the window or reload the app. Files in the open project now open in **Code**. If a link is unavailable, the chat stays open with your draft intact.
 
 ## 1.9.2 - 2026-12-31

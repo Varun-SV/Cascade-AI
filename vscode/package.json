@@ -2,7 +2,7 @@
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
   "description": "Ask about your code and watch a team of AI agents plan, do the work and check the answer. Works with your own AI providers.",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "publisher": "varunsv",
   "preview": true,
   "license": "MIT",
@@ -30,6 +30,9 @@
     "directory": "vscode"
   },
   "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "extensionKind": [
     "ui"
   ],
@@ -477,6 +480,13 @@
           "scope": "application",
           "description": "Local port used by cascade dashboard. Only the IPv4 loopback address is supported.",
           "order": 18
+        },
+        "cascadeAi.commandSummaries": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "order": 19,
+          "description": "In new VS Code terminals, Cascade CLI can send shell and Git commands that need approval to your configured model for a short explanation. This may cost extra. Explicit CLI settings take priority. Sidebar chat stays read-only."
         }
       }
     },

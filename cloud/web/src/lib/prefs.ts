@@ -9,6 +9,7 @@ const UI_MODE_KEY = 'cascade-cloud-ui-mode';
 const RUN_DETAIL_KEY = 'cascade-cloud-run-detail';
 const TIER_PARAMS_KEY = 'cascade-cloud-tier-params';
 const EXT_CONTEXT_KEY = 'cascade-cloud-ext-context';
+const COMMAND_SUMMARIES_KEY = 'cascade-cloud-command-summaries';
 const SHARE_LEARNING_KEY = 'cascade-cloud-share-learning';
 const MAX_TOKENS_RUN_KEY = 'cascade-cloud-max-tokens-run';
 const MAX_COST_RUN_KEY = 'cascade-cloud-max-cost-run';
@@ -92,6 +93,18 @@ export function setMaxCostPerRunUsd(v: number): void {
 /** Opt-in: distill finished chats into persistent memories. Off by default. */
 export const rememberSessions = () => readBool(REMEMBER_SESSIONS_KEY, false);
 export const setRememberSessions = (v: boolean) => writeBool(REMEMBER_SESSIONS_KEY, v);
+
+/** A paid review is opt-in per account on this device. Never read a shared flag. */
+export const commandSummaries = (userId?: string) => !!userId && readBool(`${COMMAND_SUMMARIES_KEY}:${userId}`);
+export function setCommandSummaries(userId: string, enabled: boolean): boolean {
+  if (!userId) return false;
+  const key = `${COMMAND_SUMMARIES_KEY}:${userId}`;
+  const value = enabled ? '1' : '0';
+  try {
+    localStorage.setItem(key, value);
+    return localStorage.getItem(key) === value;
+  } catch { return false; }
+}
 
 /** Default response bias seeded into each new chat session. */
 export const defaultRoutingBias = () => readString(DEFAULT_ROUTING_KEY, ['auto', 'quality', 'fast'] as const, 'auto');

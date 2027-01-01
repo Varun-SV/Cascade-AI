@@ -23,6 +23,7 @@ interface ApprovalPromptProps {
 }
 
 export interface ApprovalSummary {
+  commandSummary?: string;
   who: string;
   verb: string;
   what: string;
@@ -75,7 +76,7 @@ export function summarizeApproval(request: ApprovalRequest): ApprovalSummary {
         : undoable(risk) ? '/undo can take it back'
           : '/undo can\'t take this back';
   const always = request.tierId === 'MCP' ? 'always allow in this project' : risk?.level === 'risky' && risk.category ? `allow "${RISK_LABELS[risk.category]}" for this run` : 'allow for this run';
-  return { who, verb, what, why, undo, always };
+  return { who, verb, what, why, undo, always, ...(!request.localOnly && request.commandSummary ? { commandSummary: request.commandSummary } : {}) };
 }
 
 export function ApprovalPrompt({ request, theme, onDecision, active = true }: ApprovalPromptProps): React.ReactElement {
@@ -121,6 +122,7 @@ export function ApprovalPrompt({ request, theme, onDecision, active = true }: Ap
         <Text color={theme.colors.muted}>  {s.why}</Text>
         {s.undo ? <Text color={cantUndo ? theme.colors.error : theme.colors.success}>{`  ·  ${s.undo}`}</Text> : null}
       </Text>
+      {s.commandSummary && <Box marginLeft={2}><Text><Text bold color={theme.colors.secondary}>AI summary  </Text>{s.commandSummary}</Text></Box>}
       {!decided ? (
         <Text>
           <Text>  </Text>
