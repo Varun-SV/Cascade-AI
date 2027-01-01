@@ -278,17 +278,17 @@ export class DashboardSocket {
    * Something the user says to a run that is going on, or a new course for something they said before.
    * `takenBack`: they take it back, while nobody has started on it.
    */
-  onSessionSteer(callback: (said: SaidToRun) => void, takenBack: (said: { sessionId: string; id: string }) => void): void {
+  onSessionSteer(callback: (said: SaidToRun, socketId: string) => void, takenBack: (said: { sessionId: string; id: string }, socketId: string) => void): void {
     this.io.on('connection', (socket) => {
       socket.on('session:unsteer', (payload: { sessionId?: unknown; id?: unknown }) => {
-        if (typeof payload?.sessionId === 'string' && typeof payload.id === 'string') takenBack({ sessionId: payload.sessionId, id: payload.id });
+        if (typeof payload?.sessionId === 'string' && typeof payload.id === 'string') takenBack({ sessionId: payload.sessionId, id: payload.id }, socket.id);
       });
       socket.on('session:steer', (payload: Partial<Record<keyof SaidToRun, unknown>>) => {
         const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
         const message = text(payload?.message);
         if (!message) return;
         const as = payload.as === 'change' || payload.as === 'next' ? payload.as : undefined;
-        callback({ message, sessionId: text(payload.sessionId), nodeId: text(payload.nodeId), id: text(payload.id), as });
+        callback({ message, sessionId: text(payload.sessionId), nodeId: text(payload.nodeId), id: text(payload.id), as }, socket.id);
       });
     });
   }
@@ -385,9 +385,9 @@ export class DashboardSocket {
     });
   }
 
-  onCascadeRun(callback: (prompt: string, model: string, socketId: string, sessionId?: string, forceTier?: string, attachmentIds?: string[], thinking?: ThinkingLevel, waited?: string, sandbox?: SandboxRuntime) => void): void {
+  onCascadeRun(callback: (prompt: string, model: string, socketId: string, sessionId?: string, forceTier?: string, attachmentIds?: string[], thinking?: ThinkingLevel, waited?: string, sandbox?: SandboxRuntime, completeIn?: unknown) => void): void {
     this.io.on('connection', (socket) => {
-      socket.on('cascade:run', (payload: { prompt?: string; model?: string; sessionId?: string; forceTier?: string; attachmentIds?: unknown; thinking?: unknown; waited?: unknown; sandbox?: unknown }) => {
+      socket.on('cascade:run', (payload: { prompt?: string; model?: string; sessionId?: string; forceTier?: string; attachmentIds?: unknown; thinking?: unknown; waited?: unknown; sandbox?: unknown; completeIn?: unknown }) => {
         if (typeof payload?.prompt === 'string' && payload.prompt.trim()) {
           const sessionId = typeof payload.sessionId === 'string' && payload.sessionId.trim()
             ? payload.sessionId.trim()
@@ -398,7 +398,7 @@ export class DashboardSocket {
           // The run's thinking level; anything else (or 'auto') leaves the models at their defaults.
           callback(payload.prompt.trim(), payload.model ?? 'auto', socket.id, sessionId, forceTier, attachmentIdsFrom(payload.attachmentIds), thinkingLevelFrom(payload.thinking),
             typeof payload.waited === 'string' && payload.waited.length <= 100 ? payload.waited : undefined,
-            sandbox);
+            sandbox, payload.completeIn);
         }
       });
     });

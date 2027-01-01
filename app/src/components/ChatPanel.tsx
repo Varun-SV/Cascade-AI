@@ -105,14 +105,14 @@ export function ChatPanel({ socket, compact }: Props) {
 
   const opening = useAppSelector((s) => isOpening(s.app));
   const canSend = !!input.trim() && !!socket && !uploading && !dictation.pending && !opening;
-  const send = () => {
-    if (!canSend) return;
+  const send = (complete = false) => {
+    if (!canSend || (complete && (streaming || !socket?.connected))) return;
     if (streaming && pending.length) { unsent.set(chat, { problem: 'A message with a file can go once this answer is done.' }); return; }
     messageSent(dictation.takeDictated());
     const text = input.trim();
     unsent.set(chat, { text: '', problem: null });
     if (streaming) { say(text); return; }
-    const sid = ask(text, { files: pending });
+    const sid = ask(text, { files: pending, complete });
     unsent.set(chat, { files: [], draft: undefined });
     if (composerDrafts[sid]) dispatch(clearComposerDraft(sid));
   };

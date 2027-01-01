@@ -249,7 +249,7 @@ contextBridge.exposeInMainWorld('cascade', {
     disable: () => ipcRenderer.invoke('workspace:disable'),
     clearDefaults: () => ipcRenderer.invoke('workspace:clear-defaults'),
     pickFolder: () => ipcRenderer.invoke('workspace:pick-folder'),
-    answer: (id: number, a: { folder: string; tools: string[]; labelMode: 'device' | 'folder' } | null) => ipcRenderer.invoke('workspace:answer', id, a),
+    answer: (id: number, a: { folder: string; tools: string[]; labelMode: 'device' | 'folder'; completeAutonomous?: boolean } | null) => ipcRenderer.invoke('workspace:answer', id, a),
     answerCall: (id: number, answer: 'allow' | 'deny' | 'all') => ipcRenderer.invoke('workspace:call-answer', id, answer),
     stop: () => ipcRenderer.invoke('workspace:stop'),
     undo: () => ipcRenderer.invoke('workspace:undo'),

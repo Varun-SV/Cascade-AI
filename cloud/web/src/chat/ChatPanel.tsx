@@ -43,6 +43,7 @@ interface Props {
   listLocalFiles?: ListLocalFiles;
   /** The chat on screen. */
   chatId?: string | null;
+  completeActive?: boolean;
   messages: ChatMessage[];
   /** A run is going in the chat on screen. */
   busy: boolean;
@@ -154,7 +155,7 @@ interface Props {
 
 export default function ChatPanel({
   workspace, workspaceRun, openLocalFile, listLocalFiles,
-  chatId, messages, busy, elsewhereBusy = false, error, status, hasProviders, thinkingUnavailable, thinking, onThinkingChange, skills, skillId, onSkillChange, onSend, onStop, onRegenerate,
+  chatId, messages, busy, completeActive, elsewhereBusy = false, error, status, hasProviders, thinkingUnavailable, thinking, onThinkingChange, skills, skillId, onSkillChange, onSend, onStop, onRegenerate,
   onSay, said = [], upNext = [], onSetCourse, onTakeBack, onSendWaiting,
   onEditMessage, onDeleteMessage, onSelectSibling,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
@@ -460,6 +461,8 @@ export default function ChatPanel({
             )}
             <UpNextList items={upNext} onNow={(id) => onSetCourse?.(id, 'change')} onSend={(id) => onSendWaiting?.(id)} onRemove={(id) => onTakeBack?.(id)} />
             <Composer
+              chatId={chatId}
+              completeActive={completeActive}
               onSay={onSay}
               skills={skills}
               skillId={skillId}

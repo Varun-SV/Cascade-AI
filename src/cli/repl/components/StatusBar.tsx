@@ -25,7 +25,7 @@ interface StatusBarProps {
   workspacePath: string;
   isExecuting: boolean;
   activeTier?: string;
-  autonomy?: 'manual' | 'auto';
+  autonomy?: 'manual' | 'auto' | 'complete';
   /** The number of the run's checkpoint, which /undo takes back. */
   checkpoint?: number | null;
   /** How long the current (or last) run took, in ms. */
@@ -52,7 +52,7 @@ function StatusBarInternal({
   // Ink says only that it is a stream; without a terminal there are no columns.
   const width = (useStdout().stdout as NodeJS.WriteStream | undefined)?.columns ?? 100;
 
-  const mode = autonomy === 'auto' ? 'AUTO' : 'ASKS FIRST';
+  const mode = autonomy === 'complete' ? '⚠ COMPLETE AUTONOMOUS · Esc stops' : autonomy === 'auto' ? 'AUTO' : 'ASKS FIRST';
   const left = ` ◆ CASCADE · ${mode}${checkpoint ? ` · ↺ #${checkpoint}` : ''}${usingChatGptPlan ? ` · ${USING_PLAN_LABEL}` : ''} `;
   const models = ` T1 ${shortModel(tierModels.t1)} · T2 ${shortModel(tierModels.t2)} · T3 ${shortModel(tierModels.t3)} `;
   const time = elapsedMs !== undefined && elapsedMs > 0 ? ` · ${formatClock(elapsedMs)}` : '';

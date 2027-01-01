@@ -19,7 +19,7 @@ const fsFake: FolderFs = { home: () => HOME, realpath: (p) => p, isDirectory: ()
 const device: PairedDevice = { serverUrl: 'https://cloud.example', deviceId: 'dev-1', name: 'Ana PC', privateKeyPem: 'PEM', serverId: 's1', serverKey: 'k1' };
 
 interface Pending<Q, A> { q: Q; resolve(a: A): void }
-type ConsentAnswer = { tools: string[]; labelMode: 'device' | 'folder' } | null;
+type ConsentAnswer = { tools: string[]; labelMode: 'device' | 'folder'; completeAutonomous?: boolean } | null;
 
 function harness(over: { folder?: string; callTimeoutMs?: number; defaults?: { tools?: string[]; labelMode?: 'device' | 'folder' } } = {}) {
   const served: ServeOpts[] = [];
@@ -238,11 +238,11 @@ describe('the consent question', () => {
 });
 
 describe('a served run', () => {
-  async function opened(h: ReturnType<typeof harness>, tools = ['file_read', 'file_write', 'shell'], runId = 'run-1') {
+  async function opened(h: ReturnType<typeof harness>, tools = ['file_read', 'file_write', 'shell'], runId = 'run-1', completeAutonomous = false) {
     void h.ws.start();
     const s = h.served.at(-1)!;
     const p = s.askUser(run({ runId }));
-    h.consents.at(-1)!.resolve({ tools, labelMode: 'device' });
+    h.consents.at(-1)!.resolve({ tools, labelMode: 'device', completeAutonomous });
     const consent = (await p)!;
     const executor = (await s.open(consent, run({ runId }))) as { run: (...a: any[]) => Promise<unknown> };
     const exec = h.executors.at(-1);
@@ -373,6 +373,22 @@ describe('a served run', () => {
     const p2 = exec.ask(call('shell', { command: 'x' }));
     h.ws.stopRun();
     expect(await p2).toBe(false);
+  });
+
+  it('honours Complete Autonomous in the terminal for only the run confirmed here', async () => {
+    const h = harness();
+    const { exec, s, consent } = await opened(h, ['shell'], 'run-1', true);
+    expect(consent).not.toHaveProperty('completeAutonomous');
+    s.onServing!(info());
+    expect(await exec.ask(call('shell', {}))).toBe(true);
+    expect(await exec.ask(call('shell', {}, AbortSignal.abort()))).toBe(false);
+    expect(h.calls).toHaveLength(0);
+    s.onServing!(null);
+    const next = await opened(h, undefined, 'run-2');
+    const pending = next.exec.ask(call('shell', {}));
+    expect(h.calls).toHaveLength(1);
+    q(h).resolve('deny');
+    expect(await pending).toBe(false);
   });
 
   it('"all" answers what else is waiting and later questions of that run, and not the next run\'s', async () => {

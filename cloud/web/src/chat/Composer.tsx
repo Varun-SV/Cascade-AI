@@ -10,11 +10,13 @@ import {
 } from 'lucide-react';
 import Menu, { MenuRows, type MenuItem } from '../components/Menu.js';
 import Sheet from '../components/Sheet.js';
+import Modal from '../components/Modal.js';
+import { createPortal } from 'react-dom';
 import { useMediaQuery } from '../lib/useMediaQuery.js';
 import { fetchMcpServers, setMcpServerEnabled, uploadImage, uploadDocument, uploadUrl, type McpServer } from '../lib/api.js';
 import type { Skill } from '../lib/types.js';
 import { THINKING_LEVELS, type ThinkingLevel } from '../lib/prefs.js';
-import { AUTO_ENV, CLOUD_ENV, NO_DEVICES_HINT, chosenDeviceName, isPlace, pickerOptions, sandboxesHere, type WorkspaceDevice } from '../lib/workspaceRun.js';
+import { AUTO_ENV, CLOUD_ENV, NO_DEVICES_HINT, chosenDeviceName, isComputer, isPlace, pickerOptions, sandboxesHere, type WorkspaceDevice } from '../lib/workspaceRun.js';
 import { linuxVmImage } from '../sandbox/tab.js';
 import type { ChatAttachment, ForceTier, RoutingMode, SendInput } from './useChatSession.js';
 
@@ -135,6 +137,8 @@ interface Props {
   onNeedsKey?: () => void;
   /** A run is going in THIS chat: Stop takes Send's place, and what is typed is for that run. */
   busy: boolean;
+  chatId?: string | null;
+  completeActive?: boolean;
   /** Says something to the run going on. Without it, typing waits for the run to end. */
   onSay?: (text: string) => void;
   /**
@@ -183,7 +187,7 @@ type MenuKey = 'plus' | 'tools' | 'mode' | 'env' | 'thinking';
 type SheetView = 'home' | 'env' | 'tools' | 'routing' | 'depth' | 'thinking' | 'skill';
 
 export default function Composer({
-  skills, skillId, onSkillChange, hasProviders, onNeedsKey, busy, onSay, elsewhereBusy = false, onSend, onStop,
+  skills, skillId, onSkillChange, hasProviders, onNeedsKey, busy, chatId, completeActive, onSay, elsewhereBusy = false, onSend, onStop,
   routingMode, onRoutingModeChange, forceTier, onForceTierChange, webSearch, onWebSearchChange,
   browserMode, onBrowserModeChange, browserAvailable, browserOwnOnly = false, browserAllowance, thinkingUnavailable = false, thinking = 'auto', onThinkingChange,
   onManageSkills, onManageConnectors, draftRequest, workspace,
@@ -196,6 +200,15 @@ export default function Composer({
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Fast answer applies to the next message only, like the prototype's toggle.
   const [fastNext, setFastNext] = useState(false);
+  const [review, setReview] = useState(false);
+  const selected = workspace?.selected;
+  useEffect(() => setReview(false), [input, pending, chatId, selected, busy, browserMode, fastNext, skillId, hasProviders]);
+  useEffect(() => {
+    if (!review) return;
+    const dismiss = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setReview(false); };
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, [review]);
   // A workspace run uses tools on the user's computer, and a fast answer uses none: the two
   // cannot be asked for together, so choosing a computer turns Fast answer off and holds it off.
   const workspaceChosen = isPlace(workspace?.selected);
@@ -281,7 +294,9 @@ export default function Composer({
     setPending((prev) => prev.filter((p) => p.id !== id));
   }
 
-  function submit() {
+  function submit(complete = false) {
+    if (complete && (!review || !canSend || !hasProviders || fastNext || browserMode)) return;
+    setReview(false);
     if (busy) {
       if (!canSay) return;
       messageSent(dictation.takeDictated());
@@ -296,6 +311,7 @@ export default function Composer({
       prompt: input,
       attachments: pending.map(({ id, mime, kind, filename, charCount }) => ({ id, mime, kind, filename, charCount })),
       fast: fastNext,
+      ...(complete ? { completeIn: { chat: chatId ?? '', place: isPlace(selected) ? selected : 'cloud' } } : {}),
     });
     setFastNext(false);
     setInput('');
@@ -423,6 +439,15 @@ export default function Composer({
           onToggle: () => onBrowserModeChange(!browserMode),
         });
       }
+      list.push({ kind: 'separator' }, {
+        kind: 'action', label: '⚠ Complete Autonomous', disabled: !canSend || !hasProviders || fastNext || browserMode,
+        onSelect: () => { setMenu(null); setSheet(null); setReview(true); },
+      });
+      if (!canSend || !hasProviders || fastNext || browserMode) list.push({
+        kind: 'custom', key: 'complete-help', render: <p className="m-0 px-[9px] pb-1 text-[12px] text-ink-500">
+          {fastNext || browserMode ? 'Turn off Browser and Fast answer to run without prompts.' : 'Enter a task in an idle chat with a model to run once without prompts.'}
+        </p>,
+      });
       list.push({ kind: 'separator' }, { kind: 'label', label: 'Connectors' });
       if (servers === null) list.push({ kind: 'custom', key: 'loading', render: <p className="m-0 px-[9px] py-1 text-[12.5px] text-ink-500">Loading…</p> });
       else if (servers.length === 0) list.push({ kind: 'custom', key: 'none', render: <p className="m-0 px-[9px] py-1 text-[12.5px] text-ink-500">None connected yet</p> });
@@ -523,7 +548,7 @@ export default function Composer({
       type="button"
       aria-label="Send"
       data-composer-action=""
-      onClick={submit}
+      onClick={() => submit()}
       disabled={!can}
       className={clsx(
         'inline-flex shrink-0 items-center justify-center transition-colors',
@@ -559,6 +584,22 @@ export default function Composer({
       onDragLeave={() => setDragOver(false)}
       onDrop={onDrop}
     >
+      {completeActive && busy && <div role="status" className="px-2 pb-1 text-[13px] font-medium text-amber-500">⚠ Complete Autonomous · Running without prompts</div>}
+      {review && canSend && !fastNext && !browserMode && createPortal(
+        <Modal title="⚠ Complete Autonomous" onClose={() => setReview(false)} zIndexClassName="z-[70]">
+          <div className="space-y-3 overflow-y-auto px-5 pb-5 text-[14px] leading-relaxed">
+            <strong>One run · {envName ?? 'Cloud'}</strong>
+            <p className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-sunk p-3">{input}</p>
+            <p>Cascade can use enabled tools and connectors to run commands, change or delete files and send data without asking. Some actions can’t be undone.</p>
+            {isComputer(selected) ? <p>Confirm the trusted folder and Complete Autonomous separately on that computer. Its own permissions still apply.</p>
+              : !isPlace(selected) && <p>Cloud has no terminal. To run code, choose a sandbox or trusted computer before confirming.</p>}
+            <p>Spending limits still apply. Use Stop to end this run.</p>
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button type="button" className="rounded-lg px-3 py-2 hover:bg-sunk" onClick={() => setReview(false)} autoFocus>Cancel</button>
+              <button type="button" className="rounded-lg bg-red-700 px-3 py-2 font-medium text-white hover:bg-red-800" onClick={() => submit(true)}>Run without prompts</button>
+            </div>
+          </div>
+        </Modal>, document.body)}
       <input
         ref={fileRef}
         type="file"

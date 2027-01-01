@@ -220,6 +220,8 @@ export interface LiveRun {
    * absent and the replay and resume paths never have to ask.
    */
   runId: string;
+  /** Displayed again after reconnect. Never read as permission to start a run. */
+  completeAutonomous?: boolean;
   /**
    * Which conversation this run belongs to, once anything knows.
    *
@@ -1094,6 +1096,7 @@ export function attachSocket(
         // choosing it, including choosing one it has already used, is address
         // its own runs.
         if (parsed.runId) run.runId = parsed.runId;
+        if (parsed.completeAutonomous) run.completeAutonomous = true;
         // Known now for an existing conversation; only the result knows it for
         // a new one. Recorded at both points because a run can be orphaned
         // before it ever reaches the second.
@@ -1331,7 +1334,7 @@ export function attachSocket(
         // the other field and a newer one must still work against a server that
         // sends only the other field.
         active_runs: [...activeRuns].filter((r) => !r.done)
-          .map((r) => ({ runId: r.runId, ...(r.conversationId ? { conversationId: r.conversationId } : {}) })),
+          .map((r) => ({ runId: r.runId, ...(r.completeAutonomous ? { completeAutonomous: true } : {}), ...(r.conversationId ? { conversationId: r.conversationId } : {}) })),
         ...(assigned ? { clientId: assigned } : {}),
       }, pendingReplay.splice(0));
     };

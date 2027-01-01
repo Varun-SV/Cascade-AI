@@ -113,8 +113,10 @@ export function createTerminalUi(opts: TerminalUiOptions): WorkspaceUi & { idle(
         print(chalk.dim(`  ${q.chat ? `"${q.chat}" · ` : ''}run ${q.runId} · folder "${q.folderName}" on ${q.device} · this question lapses in about ${mins} min`));
         PRESET_KEYS.forEach((k, i) => print(`    ${i + 1}  ${PRESETS[k].title}${k === defKey ? chalk.dim('  (y)') : ''}`));
         print(chalk.dim('  The run is shown a name you pick below, never the folder\'s path. Risky calls ask again here.'));
+        print(chalk.yellow('  ⚠ Complete Autonomous for this run: add RUN after a number (e.g. 3 RUN).'));
+        print(chalk.yellow('  The selected tools may run commands, delete files or send data without asking again. Some actions cannot be undone. Only use in a trusted folder.'));
       };
-      type Pick = { key: ToolPreset } | null;
+      type Pick = { key: ToolPreset; complete?: boolean } | null;
       const question = defNum
         ? `  Allow with which tools? 1, 2 or 3, or y for ${defNum} (Enter to say no): `
         : '  Allow with which tools? 1, 2 or 3 (Enter to say no): ';
@@ -122,10 +124,11 @@ export function createTerminalUi(opts: TerminalUiOptions): WorkspaceUi & { idle(
         const t = text.trim();
         if (!t) { print(chalk.dim('  Declined.')); done(null); return; }
         if (defKey && /^y(es)?$/i.test(t)) { done({ key: defKey }); return; }
+        const complete = /^[1-3] RUN$/.test(t);
         const n = Number.parseInt(t, 10);
         const key = PRESET_KEYS[n - 1];
-        if (!key || String(n) !== t) { print(chalk.yellow(`  Type 1, 2 or 3${defNum ? ', or y' : ''}, or press Enter to say no.`)); again(); return; }
-        done({ key });
+        if (!key || (!complete && String(n) !== t)) { print(chalk.yellow(`  Type 1, 2 or 3${defNum ? ', or y' : ''}, or press Enter to say no.`)); again(); return; }
+        done({ key, complete });
       }, null).then(async (pick) => {
         if (!pick) return null;
         print(chalk.green(`  Allowed: ${PRESETS[pick.key].title.toLowerCase()}.`));
@@ -137,7 +140,7 @@ export function createTerminalUi(opts: TerminalUiOptions): WorkspaceUi & { idle(
           (text, done) => done(text.trim() === '2' ? 'folder' : text.trim() === '1' ? 'device' : defaultMode),
           defaultMode,
         );
-        return { tools: [...PRESETS[pick.key].tools], labelMode: mode };
+        return { tools: [...PRESETS[pick.key].tools], labelMode: mode, ...(pick.complete ? { completeAutonomous: true } : {}) };
       });
     },
 

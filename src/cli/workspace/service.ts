@@ -108,7 +108,7 @@ export interface CallQuestion {
 /** The terminal, or a test's stand-in. */
 export interface WorkspaceUi {
   /** Null (or a closed prompt) is a no. */
-  askConsent(q: ConsentQuestion): Promise<{ tools: string[]; labelMode: LabelMode } | null>;
+  askConsent(q: ConsentQuestion): Promise<{ tools: string[]; labelMode: LabelMode; completeAutonomous?: boolean } | null>;
   askCall(q: CallQuestion): Promise<'allow' | 'deny' | 'all'>;
   /** A run began or ended being served. */
   served(run: { label: string } | null): void;
@@ -187,7 +187,7 @@ export function createCliWorkspace(deps: CliWorkspaceDeps) {
   let connected = false;
   let error: string | null = null;
   /** The label each run's consent chose, until its executor is opened. */
-  const chosen = new Map<string, { folder: string; label: string }>();
+  const chosen = new Map<string, { folder: string; label: string; completeTools?: string[] }>();
   /** The run being served, and what its checkpoint was. */
   let current: ServedRun | null = null;
   let last: (WorkspaceRunSummary & { folder: string; n: number | null }) | null = null;
@@ -219,7 +219,7 @@ export function createCliWorkspace(deps: CliWorkspaceDeps) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       let finished = false;
       const handle = { close: () => finish(null) };
-      const finish = (answer: { tools: unknown; labelMode?: unknown } | null): void => {
+      const finish = (answer: { tools: unknown; labelMode?: unknown; completeAutonomous?: unknown } | null): void => {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
@@ -232,7 +232,7 @@ export function createCliWorkspace(deps: CliWorkspaceDeps) {
         if ('error' in v || !tools.length) { resolve(null); return; }
         const mode: LabelMode = answer.labelMode === 'folder' ? 'folder' : 'device';
         const label = buildLabel(mode, deps.device.name || hostname(), v.folder);
-        chosen.set(r.runId, { folder: v.folder, label });
+        chosen.set(r.runId, { folder: v.folder, label, ...(answer.completeAutonomous === true ? { completeTools: [...tools] } : {}) });
         resolve({ tools, label });
       };
       consentAsks.add(handle);
@@ -318,6 +318,10 @@ export function createCliWorkspace(deps: CliWorkspaceDeps) {
     if (current) { release(); throw new Error('the previous run is still finishing on this computer; try again in a moment'); }
     const cfg = mgr.getConfig();
     release();
+    // The grant stays on this computer, bound to what was shown at consent.
+    if (c.completeTools && (v.folder !== c.folder || consent.tools.some((name) => !c.completeTools!.includes(name)))) {
+      throw new Error('The workspace or its tools changed. Confirm the run again.');
+    }
     const registry = new core.ToolRegistry({ ...(cfg.tools ?? {}), enabledTools: consent.tools, browserEnabled: false }, v.folder);
     // The folder's .cascadeignore, as a local run applies it: what it protects, no run reads or changes.
     registry.setIgnoredPaths(mgr.getIgnore().getUserPatterns());
@@ -327,7 +331,7 @@ export function createCliWorkspace(deps: CliWorkspaceDeps) {
     registry.setSecretValues(secrets);
     const privacy = new core.PrivacyPaths(cfg.privacy?.paths ?? [], { workspaceRoot: v.folder });
     const store = new core.Checkpoints(v.folder, core.statePath(v.folder, core.STATE.checkpoints));
-    const run_: ServedRun = { runId: run.runId, label: consent.label, folder: v.folder, allowAll: false, live: false, store, cp: null, owner, secrets };
+    const run_: ServedRun = { runId: run.runId, label: consent.label, folder: v.folder, allowAll: !!c.completeTools, live: false, store, cp: null, owner, secrets };
     current = run_;
     const checkpoints = {
       begin: async (label: string) => { const cp = await store.begin(label); if (cp) run_.cp = { n: cp.n }; return cp; },
@@ -335,7 +339,8 @@ export function createCliWorkspace(deps: CliWorkspaceDeps) {
       ...(store.covers ? { covers: (p: string[]) => store.covers!(p) } : {}),
     };
     const executor = core.createWorkspaceExecutor({
-      registry, tools: consent.tools, ask: askCall, checkpoints, privacy: () => privacy, label: consent.label, log,
+      registry, tools: consent.tools, checkpoints, privacy: () => privacy, label: consent.label, log,
+      ask: (q) => current === run_ && !owner?.signal.aborted && !q.signal.aborted ? askCall(q) : Promise.resolve(false),
     }) as WorkspaceExecutorLike;
     // The live line: what each call is, as it starts. A tool, a relative path or a command.
     return {

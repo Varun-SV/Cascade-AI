@@ -6,6 +6,10 @@ Ask about your code, and watch a team of AI agents work on the answer. One plans
 
 ![The Cascade sidebar in VS Code: a new chat, the agents at work, and an answer with its cost](https://raw.githubusercontent.com/Varun-SV/Cascade-AI/main/vscode/media/screenshots/sidebar.png)
 
+## Complete Autonomous in a terminal
+
+In a trusted project, start Cascade CLI 1.10.0 or later in the integrated terminal. Enter `/auto complete <task>`, check the folder and type `RUN` to confirm one run. **⚠ Cascade can execute permitted commands, delete files and send data without asking. Some actions cannot be undone.** Press Esc to stop. The next task uses your usual settings. Sidebar chat stays read-only.
+
 ## What you can do
 
 - **Ask about the whole project.** The agents look up what your question needs: they search, list folders and read files. You allow it once for each project, and each reply says which files they read.

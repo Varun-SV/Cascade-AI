@@ -230,6 +230,7 @@ const ChatRunPayloadSchema = z.object({
   fastAnswer: z.boolean().optional(),
   fastAnswerModel: optionalNonEmptyString,
   commandSummaries: z.boolean().optional(),
+  completeAutonomous: z.boolean().optional(),
   // Advanced per-tier generation parameters (developer knobs). maxTokens is a
   // per-tier output ceiling; temperature (0–2) is applied to non-deterministic
   // calls on that tier. Each field optional; omitted → SDK defaults.
@@ -304,7 +305,8 @@ const ChatRunPayloadSchema = z.object({
     })
     .optional(),
   providers: ProvidersSchema,
-});
+}).refine((p) => !p.completeAutonomous || !(p.fastAnswer || p.browserMode || p.waited || p.editOfMessageId || p.regenerateFromUserMessageId),
+  'Complete Autonomous needs a new message with Browser and Fast answer off.');
 
 export type ChatRunPayload = z.infer<typeof ChatRunPayloadSchema>;
 
@@ -2090,6 +2092,8 @@ export function sanitiseClarificationAnswers(raw: unknown[]): ClarificationAnswe
 async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, holds: Array<() => void>, cost: CostHold): Promise<ChatRunResult> {
   const { env, store, userId, socket, signal } = deps;
   const interactive = deps.interactive !== false;
+  const complete = payload.completeAutonomous === true;
+  if (complete && (!interactive || deps.openProject)) throw new Error('Complete Autonomous requires an interactive web chat.');
   const accountContext = deps.accountContext !== false;
   const user = listenToUser(socket, payload.runId);
   holds.push(() => user.stop());
@@ -2356,7 +2360,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     webSearchConfig: payload.webSearchConfig,
     tierModels: payload.tierModels,
     tierParams: payload.tierParams,
-    commandSummaries: interactive && !payload.fastAnswer && payload.commandSummaries === true,
+    commandSummaries: interactive && !complete && !payload.fastAnswer && payload.commandSummaries === true,
     extendedContext: payload.extendedContext,
     thinking: payload.thinking,
     perfStatsPath,
@@ -2434,7 +2438,8 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
 
   // "Auto": none yet. The run says whether the request needs one, and the user turns it on, in the
   // tab that started it. Only for a run someone is watching, and only what this server and this tab have.
-  const runtimes = payload.sandbox === 'auto' && !workspace && interactive && env.BROWSER_SANDBOX !== false ? sandboxRuntimes(env) : null;
+  // A one-run confirmation covers exactly the environment chosen before Send.
+  const runtimes = payload.sandbox === 'auto' && !workspace && !complete && interactive && env.BROWSER_SANDBOX !== false ? sandboxRuntimes(env) : null;
   const canTurnOn = (['python', 'linux'] as const).filter((r) => runtimes?.[r] && payload.sandboxCan?.includes(r));
   const workspaceOffer: WorkspaceOffer | undefined = canTurnOn.length ? {
     kinds: canTurnOn.map((r) => ({ key: r, can: SANDBOX_CAN[r] })),
@@ -2465,7 +2470,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // Only for a run with a human on the other end. The safety story for this
   // capability is "you can watch it and stop it"; a caller with no socket to
   // render the live view and no way to press Stop has neither.
-  const remoteBrowser = !interactive ? null : attachRemoteBrowser({
+  const remoteBrowser = !interactive || complete ? null : attachRemoteBrowser({
     cascade,
     config,
     conversationId: conversation.id,
@@ -2816,7 +2821,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     // so it says so. Without this the tool is not registered at all — a model
     // shown `ask_user` on a surface that cannot answer would be told "nobody is
     // watching" by a run somebody is sitting in front of.
-    cascade.enableClarification();
+    if (!complete) cascade.enableClarification();
     cascade.on('clarification:required', onClarification);
     cascade.on('clarification:timeout', onClarificationTimeout);
     cascade.on('clarification:closed', onClarificationClosed);
@@ -2881,6 +2886,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     const running = cascade.run({
       approvalCallback,
       interactiveApprovals: interactive,
+      ...(complete ? { completeAutonomous: true } : {}),
       prompt: runPrompt,
       // Routing must see the user's actual message, not the augmented prompt —
       // otherwise the prepended guidance/memories make even "hi" read Complex.

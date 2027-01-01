@@ -415,6 +415,10 @@ export default function SettingsModal({
         {tab === 'advanced' && (
           <>
             <Row
+              title="Complete Autonomous"
+              subtitle="To run one task without prompts, enter it in chat and choose Tools → Complete Autonomous. Your usual settings resume afterwards."
+            />
+            <Row
               title="Command summaries"
               subtitle="When a shell or Git command needs your approval, a separate reviewer explains its effects and risks. This sends the command to your configured model for an extra model call that may cost money. Check the original command before deciding, on the paired computer when using one."
               right={

@@ -717,6 +717,32 @@ describe('the desktop window', () => {
     await expect.poll(() => card.count()).toBe(0);
   }, 30_000);
 
+  it('confirms Complete Autonomous for the open folder once and keeps Stop visible', async () => {
+    const w = await open();
+    await openChat(w);
+    await box(w).fill('Run the test suite');
+    const review = async () => {
+      await w.getByRole('button', { name: 'Options' }).click();
+      await w.getByRole('button', { name: /Complete Autonomous/ }).click();
+      await w.getByText('Run the test suite', { exact: true }).last().waitFor();
+      await w.getByRole('dialog', { name: 'Options' }).getByText('/home/v/cascade').waitFor();
+    };
+    await review();
+    await w.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(backend.wasTold('cascade:run')).toEqual([]);
+    await review();
+    await w.getByRole('button', { name: 'Run without prompts' }).click();
+    await expect.poll(() => backend.wasTold('cascade:run')).toMatchObject([{ prompt: 'Run the test suite', completeIn: 'folder:/home/v/cascade' }]);
+    await w.getByText(/Running without prompts/).waitFor();
+    await w.locator('.cx-box').getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect.poll(() => backend.wasTold('session:halt')).toEqual([{ sessionId: 'fix' }]);
+    backend.run('fix').ends('Done');
+    await w.getByText(/Running without prompts/).waitFor({ state: 'hidden' });
+    await send(w, 'A normal task');
+    await expect.poll(() => backend.wasTold('cascade:run').length).toBe(2);
+    expect(backend.wasTold('cascade:run')[1]).not.toHaveProperty('completeIn');
+  }, 30_000);
+
   it('works in the Python sandbox where that is chosen, says that it starts, and has its files to be saved', async () => {
     const w = await open({ python: true });
     await openChat(w);

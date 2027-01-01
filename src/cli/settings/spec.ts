@@ -161,7 +161,7 @@ export const SETTINGS: SettingItem[] = [
   { id: 'rememberSessions', section: 'account', label: 'Remember sessions', help: 'Keep what you worked on, so a later session can recall it.', kind: 'toggle', ...field('memory.rememberSessions', false) },
 
   // ── Autonomy & approvals ──
-  { id: 'autonomy', section: 'autonomy', label: 'Mode', help: 'auto: Cascade works on its own and asks only before something /undo can\'t take back (deleting, pushing, installing, outside the project…). manual: it asks before every change.', kind: 'choice', choices: ['manual', 'auto'], ...field('autonomy', 'manual') },
+  { id: 'autonomy', section: 'autonomy', label: 'Mode', help: 'auto: Cascade works on its own and asks only before something /undo can\'t take back (deleting, pushing, installing, outside the project…). manual: it asks before every change. For one run without prompts, use /auto complete <task> in chat.', kind: 'choice', choices: ['manual', 'auto'], ...field('autonomy', 'manual') },
   { id: 'planApproval', section: 'autonomy', label: 'Show me the plan first', help: 'never; complex: for big tasks; all / always: every task.', kind: 'choice', choices: ['never', 'complex', 'all', 'always'], ...field('planApproval', 'never') },
   { id: 'approvalTimeout', section: 'autonomy', label: 'Wait for my answer', help: 'How long a question waits for you before Cascade says no and carries on.', kind: 'number', unit: 'min', min: 1, integer: true,
     get: (c) => Math.round((c.approvalTimeoutMs ?? 600_000) / 60_000), set: (c, v) => { c.approvalTimeoutMs = Number(v) * 60_000; } },

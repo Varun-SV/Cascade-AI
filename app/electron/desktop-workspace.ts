@@ -111,7 +111,7 @@ export interface DesktopWorkspaceStatus {
   error: string | null;
 }
 
-export type WorkspaceAnswer = { folder: string; tools: string[]; labelMode?: LabelMode };
+export type WorkspaceAnswer = { folder: string; tools: string[]; labelMode?: LabelMode; completeAutonomous?: boolean };
 
 /** The run a service has the folder open for, until it has finished. */
 interface ServedRun { runId: string; label: string; folder: string; allowAll: boolean; live: boolean; store: CheckpointStore | null; cp: { n: number } | null; owner: AbortController | null }
@@ -143,7 +143,7 @@ export function createDesktopWorkspace(deps: DesktopWorkspaceDeps) {
   let connected = false;
   let error: string | null = null;
   /** The folder each run's consent chose, until its executor is opened: never sent anywhere. */
-  const chosen = new Map<string, { folder: string; label: string }>();
+  const chosen = new Map<string, { folder: string; label: string; completeTools?: string[] }>();
   /** The run being served, and what its checkpoint was. */
   let current: ServedRun | null = null;
   let last: (WorkspaceRunSummary & { folder: string; n: number | null }) | null = null;
@@ -200,7 +200,7 @@ export function createDesktopWorkspace(deps: DesktopWorkspaceDeps) {
         const mode: LabelMode = c.labelMode === 'folder' ? 'folder' : 'device';
         const d = deps.device.load();
         const label = buildLabel(mode, d?.name ?? hostname(), v.folder);
-        chosen.set(r.runId, { folder: v.folder, label });
+        chosen.set(r.runId, { folder: v.folder, label, ...(c.completeAutonomous === true ? { completeTools: [...tools] } : {}) });
         deps.settings.save({ ...deps.settings.load(), folder: v.folder, tools, labelMode: mode });
         publish();
         resolve({ tools, label });
@@ -275,6 +275,10 @@ export function createDesktopWorkspace(deps: DesktopWorkspaceDeps) {
     if (current) { try { mgr.getStore?.()?.close?.(); } catch { /* nothing to release */ } throw new Error('the previous run is still finishing on this computer; try again in a moment'); }
     const cfg = mgr.getConfig();
     try { mgr.getStore?.()?.close?.(); } catch { /* nothing to release */ }
+    // The grant stays on this computer, bound to what was shown at consent.
+    if (c.completeTools && (v.folder !== c.folder || consent.tools.some((name) => !c.completeTools!.includes(name)))) {
+      throw new Error('The workspace or its tools changed. Confirm the run again.');
+    }
     const registry = new core.ToolRegistry({ ...(cfg.tools ?? {}), enabledTools: consent.tools, browserEnabled: false }, v.folder);
     // The folder's .cascadeignore, as a local run applies it: what it protects, no run reads or changes.
     registry.setIgnoredPaths(mgr.getIgnore().getUserPatterns());
@@ -283,7 +287,7 @@ export function createDesktopWorkspace(deps: DesktopWorkspaceDeps) {
     registry.setSecretValues(() => core.secretValuesIn(cfg));
     const privacy = new core.PrivacyPaths(cfg.privacy?.paths ?? [], { workspaceRoot: v.folder });
     const store = new core.Checkpoints(v.folder, core.statePath(v.folder, core.STATE.checkpoints));
-    const run_: ServedRun = { runId: run.runId, label: consent.label, folder: v.folder, allowAll: false, live: false, store, cp: null, owner };
+    const run_: ServedRun = { runId: run.runId, label: consent.label, folder: v.folder, allowAll: !!c.completeTools, live: false, store, cp: null, owner };
     current = run_;
     const checkpoints = {
       begin: async (label: string) => { const cp = await store.begin(label); if (cp) run_.cp = { n: cp.n }; return cp; },
@@ -291,7 +295,8 @@ export function createDesktopWorkspace(deps: DesktopWorkspaceDeps) {
       ...(store.covers ? { covers: (p: string[]) => store.covers!(p) } : {}),
     };
     return core.createWorkspaceExecutor({
-      registry, tools: consent.tools, ask: askCall, checkpoints, privacy: () => privacy, label: consent.label, log,
+      registry, tools: consent.tools, checkpoints, privacy: () => privacy, label: consent.label, log,
+      ask: (q) => current === run_ && !owner?.signal.aborted && !q.signal.aborted ? askCall(q) : Promise.resolve(false),
     });
   };
 
@@ -418,7 +423,7 @@ export function createDesktopWorkspace(deps: DesktopWorkspaceDeps) {
      * it. Null is a no. An answer that isn't an allowed folder and at least one tool
      * is asked again.
      */
-    answer(id: number, a: { folder?: unknown; tools?: unknown; labelMode?: unknown } | null): { ok: true } | { error: string } {
+    answer(id: number, a: { folder?: unknown; tools?: unknown; labelMode?: unknown; completeAutonomous?: unknown } | null): { ok: true } | { error: string } {
       const ask = asks.get(id);
       if (!ask) return { error: 'This request is over.' };
       if (!a) { ask.resolve(null); return { ok: true }; }
@@ -426,7 +431,7 @@ export function createDesktopWorkspace(deps: DesktopWorkspaceDeps) {
       if ('error' in v) return v;
       const tools = sanitizeTools(a.tools);
       if (!tools.length) return { error: 'Choose at least one tool, or say no.' };
-      ask.resolve({ folder: v.folder, tools, labelMode: a.labelMode === 'folder' ? 'folder' : 'device' });
+      ask.resolve({ folder: v.folder, tools, completeAutonomous: a.completeAutonomous === true, labelMode: a.labelMode === 'folder' ? 'folder' : 'device' });
       return { ok: true };
     },
 

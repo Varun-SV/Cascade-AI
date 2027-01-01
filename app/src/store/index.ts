@@ -158,6 +158,8 @@ export interface AppState {
   /** Another chat's folder is being opened, for that chat: what is on screen is the one before it. */
   opening: boolean;
   runActive: boolean;
+  /** For display only. A new run always requires a fresh confirmation. */
+  completeActive: boolean;
   /** The sessionId of the in-flight run — the target for session:halt. */
   runSessionId: string | null;
   /** Its answer so far, whichever session is on screen: opening its own shows it. */
@@ -330,6 +332,7 @@ const initialState: AppState = {
   place: 'here',
   opening: false,
   runActive: false,
+  completeActive: false,
   runSessionId: null,
   answerSoFar: '',
   dismissedNodeIds: [],
@@ -493,7 +496,7 @@ const appSlice = createSlice({
     },
     // Run lifecycle — dispatched wherever a run starts (lib/useAsk.ts) and
     // ended by the GLOBAL session:complete/session:error handlers in App.tsx.
-    runStarted(state, action: PayloadAction<{ sessionId: string }>) {
+    runStarted(state, action: PayloadAction<{ sessionId: string; completeAutonomous?: boolean }>) {
       const { sessionId } = action.payload;
       state.liveSite = null;
       const last = state.crews[sessionId]?.ids ?? state.agents.filter((a) => a.sessionId === sessionId);
@@ -502,6 +505,7 @@ const appSlice = createSlice({
       delete state.stops[sessionId];
       delete state.unrecorded[sessionId];
       state.runActive = true;
+      state.completeActive = action.payload.completeAutonomous === true;
       state.runSessionId = sessionId;
       state.answerSoFar = '';
       // Those at work now are what there is to see.
@@ -520,10 +524,11 @@ const appSlice = createSlice({
       if (action.payload.text) showAnswerSoFar(state);
     },
     // A session was opened whose run is going on, in this window or one that was reloaded: as far as it has come.
-    runShown(state, action: PayloadAction<{ sessionId: string; text: string; agents: AgentNode[]; thinking: Array<{ id: string; call: number; text: string }> }>) {
+    runShown(state, action: PayloadAction<{ sessionId: string; completeAutonomous?: boolean; text: string; agents: AgentNode[]; thinking: Array<{ id: string; call: number; text: string }> }>) {
       const { sessionId, text, agents, thinking } = action.payload;
       if (state.runActive && state.runSessionId !== sessionId) return;
       state.runActive = true;
+      state.completeActive = action.payload.completeAutonomous === true;
       state.runSessionId = sessionId;
       state.answerSoFar = text;
       showAnswerSoFar(state);
@@ -543,6 +548,7 @@ const appSlice = createSlice({
     },
     runEnded(state) {
       state.runActive = false;
+      state.completeActive = false;
       state.runSessionId = null;
       state.answerSoFar = '';
     },

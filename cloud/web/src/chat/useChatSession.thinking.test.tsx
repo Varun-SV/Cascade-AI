@@ -27,6 +27,20 @@ const lastRun = (fake: ReturnType<typeof fakeSocket>) => fake.sent.filter((e) =>
 
 afterEach(() => localStorage.clear());
 
+it('sends the confirmed mode only for a direct run in the workspace shown, with no command review', async () => {
+  const fake = fakeSocket();
+  const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, undefined, true, () => 'sandbox:python', undefined, undefined, 'first'));
+  setCommandSummaries('first', true);
+  const completeIn = { chat: '', place: 'sandbox:python' };
+  act(() => { view.result.current.send({ prompt: 'stale', completeIn: { ...completeIn, place: 'cloud' } }); });
+  act(() => { view.result.current.send({ prompt: 'queued', completeIn, waited: 'later' }); });
+  expect(lastRun(fake)).toBeUndefined();
+  act(() => { view.result.current.send({ prompt: 'direct', completeIn }); });
+  await waitFor(() => expect(lastRun(fake)).toMatchObject({ prompt: 'direct', completeAutonomous: true, sandbox: 'python' }));
+  expect(lastRun(fake)?.['commandSummaries']).toBeUndefined();
+  expect(view.result.current.completeActive).toBe(true);
+});
+
 it.each(['first', 'second', undefined])('only uses the signed-in account’s command summary consent (%s)', async (userId) => {
   const fake = fakeSocket();
   const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, undefined, true, undefined, undefined, undefined, userId));

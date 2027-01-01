@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -47,28 +47,33 @@ const TINY_PNG = Buffer.from(
   'base64',
 );
 
+type Login = Awaited<ReturnType<ReturnType<Page['context']>['cookies']>>;
+
+async function openChat(page: Page, url: string, login?: Login) {
+  if (login) await page.context().addCookies(login);
+  await page.goto('/');
+
+  if (!login) {
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByPlaceholder('Your name').fill(`E2E Tester ${Date.now()}`);
+    await page.getByText('Dev login').click();
+  }
+  // Logged in — the account button (your name, bottom-left) shows.
+  await expect(page.getByRole('button', { name: 'Account' })).toBeVisible();
+
+  // Add a provider key, from the account menu.
+  await page.getByRole('button', { name: 'Account' }).click();
+  await page.getByRole('menuitem', { name: 'API keys' }).click();
+  await page.getByRole('radio', { name: /OpenAI-compatible/ }).check();
+  await page.getByLabel('Address (base URL)').fill(url);
+  // The first key closes the window: there is nothing left to do in it.
+  await page.getByRole('button', { name: 'Save and start' }).click();
+}
+
 test('dev login -> add a key -> pick a skill -> attach an image -> send -> reply; then add a memory', async ({ page }) => {
   const stub = await startStubLLM();
   try {
-    await page.goto('/');
-
-    // Sign-in lives in a dialog opened from the landing page.
-
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-
-    // An account of its own, also when the test is repeated: an account's runs are counted by the day.
-    await page.getByPlaceholder('Your name').fill(`E2E Tester ${Date.now()}`);
-    await page.getByText('Dev login').click();
-    // Logged in — the account button (your name, bottom-left) shows.
-    await expect(page.getByRole('button', { name: 'Account' })).toBeVisible();
-
-    // Add a provider key, from the account menu.
-    await page.getByRole('button', { name: 'Account' }).click();
-    await page.getByRole('menuitem', { name: 'API keys' }).click();
-    await page.getByRole('radio', { name: /OpenAI-compatible/ }).check();
-    await page.getByLabel('Address (base URL)').fill(stub.url);
-    // The first key closes the window: there is nothing left to do in it.
-    await page.getByRole('button', { name: 'Save and start' }).click();
+    await openChat(page, stub.url);
 
     // Exercise the skill picker (the + menu has the presets), then keep the
     // default 'general' so this send is a fast single-tier run — a heavy skill
@@ -136,3 +141,36 @@ test('dev login -> add a key -> pick a skill -> attach an image -> send -> reply
     await stub.close();
   }
 });
+
+// A full suite has 20 sign-ins per 15 minutes available. Reuse just the login
+// for these two cases. Each gets a fresh browser context, chat and model stub.
+let autonomousLogin: Login | undefined;
+for (const phone of [false, true]) {
+  test(`Complete Autonomous confirms the message on ${phone ? 'a phone' : 'desktop'}`, async ({ page }) => {
+    const stub = await startStubLLM();
+    try {
+      await openChat(page, stub.url, autonomousLogin);
+      autonomousLogin = await page.context().cookies();
+      await expect(page.locator('[data-role="assistant"]')).toHaveCount(0);
+      if (phone) await page.setViewportSize({ width: 390, height: 844 });
+      const message = page.getByLabel('Message Cascade');
+      await message.fill('Say hello');
+      if (phone) {
+        await page.getByRole('button', { name: 'Options', exact: true }).click();
+        await page.getByRole('button', { name: /^Tools:/ }).click();
+      } else {
+        await page.getByRole('button', { name: 'Tools', exact: true }).click();
+      }
+      await page.getByRole('menuitem', { name: /Complete Autonomous/ }).click();
+      const confirmation = page.getByRole('dialog', { name: /Complete Autonomous/ });
+      await expect(confirmation).toContainText('Say hello');
+      await expect(confirmation).toContainText('Some actions can’t be undone');
+      await confirmation.getByRole('button', { name: 'Run without prompts' }).click();
+      await expect(page.locator('[data-role="user"]').last()).toContainText('Say hello');
+      await expect(page.locator('[data-role="assistant"]').last()).toContainText('e2e stub model', { timeout: 20_000 });
+      await expect(page.getByText(/Running without prompts/)).toHaveCount(0);
+    } finally {
+      await stub.close();
+    }
+  });
+}

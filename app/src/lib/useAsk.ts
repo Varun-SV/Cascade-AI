@@ -7,11 +7,11 @@ import { loadThinkingLevel, thinkingField } from './thinking.js';
 
 export function useAsk(socket: Socket | null) {
   const dispatch = useAppDispatch();
-  const { sessionId, activeSessionId, runActive, runSessionId, forceTier, place, activeModel, said } = useAppSelector((s) => s.app);
+  const { sessionId, activeSessionId, runActive, runSessionId, forceTier, place, workspacePath, activeModel, said } = useAppSelector((s) => s.app);
   const here = activeSessionId ?? sessionId;
 
   /** A new run in the session on screen. The app names a new session, so a run can be stopped, and listed, from the start. */
-  const ask = (prompt: string, { files = [], model = activeModel.chat, waited }: { files?: ChatAttachmentRef[]; model?: string; waited?: string } = {}): string => {
+  const ask = (prompt: string, { files = [], model = activeModel.chat, waited, complete = false }: { files?: ChatAttachmentRef[]; model?: string; waited?: string; complete?: boolean } = {}): string => {
     const sid = sessionId ?? crypto.randomUUID();
     if (!sessionId) dispatch(setSessionId(sid));
     const at = Date.now();
@@ -19,13 +19,14 @@ export function useAsk(socket: Socket | null) {
     dispatch(appendMessage({ id: crypto.randomUUID(), role: 'assistant', content: '', timestamp: at, streaming: true }));
     socket?.emit('cascade:run', {
       prompt, model, sessionId: sid,
+      ...(complete ? { completeIn: place === 'here' ? 'folder:' + workspacePath : 'sandbox:' + place } : {}),
       ...(forceTier !== 'auto' ? { forceTier } : {}),
       ...(place !== 'here' ? { sandbox: place } : {}),
       ...thinkingField(loadThinkingLevel(), false), // Azure ignores it
       ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
       ...(waited ? { waited } : {}), // another window may have it on its list too
     });
-    dispatch(runStarted({ sessionId: sid }));
+    dispatch(runStarted({ sessionId: sid, completeAutonomous: complete }));
     return sid;
   };
 

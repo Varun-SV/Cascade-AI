@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { browserDeviceNote, type BrowserDeviceNote } from '../lib/browserDevice.js';
-import { environmentForRun } from '../lib/workspaceRun.js';
+import { environmentForRun, isPlace } from '../lib/workspaceRun.js';
 import { plainAction } from '../lib/plainStatus.js';
 import type { Socket } from 'socket.io-client';
 import type { ProviderConfig, WhyReport } from '../lib/types.js';
@@ -105,6 +105,8 @@ export interface SendInput {
   attachments?: ChatAttachment[];
   /** "Fast answer": one mid-tier model, no orchestration. */
   fast?: boolean;
+  /** Direct confirmation in the composer. Never part of a draft or a retry. */
+  completeIn?: { chat: string; place: string };
   /** It waited for the last run to end, under this name (claimWaiting): it stays on the list until its turn is saved. */
   waited?: string;
 }
@@ -723,7 +725,7 @@ export function useChatSession(
    * is the same either way. There is no navigation hook to remember to update,
    * which is the failure this shape removes rather than patches.
    */
-  const knownRunsRef = useRef<Array<{ runId: string; conversationId?: string; mine?: boolean }>>([]);
+  const knownRunsRef = useRef<Array<{ runId: string; conversationId?: string; mine?: boolean; completeAutonomous?: boolean }>>([]);
   /** New chat was pressed: a run that comes back meanwhile is another chat's, not this blank pane's. */
   const blankByChoiceRef = useRef(false);
   /**
@@ -2548,7 +2550,7 @@ export function useChatSession(
       active?: number;
       active_conversations?: string[];
       /** One entry per live run, including those whose conversation is unknown. */
-      active_runs?: Array<{ runId?: string; conversationId?: string }>;
+      active_runs?: Array<{ runId?: string; conversationId?: string; completeAutonomous?: boolean }>;
       finished?: Array<{ conversationId?: string; error?: string }>;
     }) => {
       // A live run is authoritative even on a page that has never seen one.
@@ -2740,10 +2742,11 @@ export function useChatSession(
           // here would make a blank pane stop recognising its own run.
           const wasMine = new Set(knownRunsRef.current.filter((r) => r.mine).map((r) => r.runId));
           knownRunsRef.current = reportedRuns
-            .filter((r): r is { runId: string; conversationId?: string } => typeof r?.runId === 'string' && !!r.runId)
+            .filter((r): r is { runId: string; conversationId?: string; completeAutonomous?: boolean } => typeof r?.runId === 'string' && !!r.runId)
             .map((r) => ({
               runId: r.runId,
               ...(r.conversationId ? { conversationId: r.conversationId } : {}),
+              ...(r.completeAutonomous ? { completeAutonomous: true } : {}),
               ...(wasMine.has(r.runId) ? { mine: true as const } : {}),
             }));
         } else if (named.length > 0) {
@@ -3046,6 +3049,7 @@ export function useChatSession(
       fast = false,
       branch?: { editOfMessageId?: string; regenerateFromUserMessageId?: string },
       waited?: string,
+      completeIn?: SendInput['completeIn'],
     ) => {
       const text = prompt.trim();
       // Every way out of here before it is sent leaves it waiting.
@@ -3056,6 +3060,13 @@ export function useChatSession(
       // waiting for the on-device classifier, and a first turn not yet named.
       if (!socket || !text || pendingSendRef.current) { stillWaits(); return; }
       if (busyHereNow()) { stillWaits(); return; }
+      const environment = workspaceDeviceGetterRef.current?.() || undefined;
+      if (completeIn && (waited || branch || fast || browserMode || !appendUser || !socket.connected
+        || completeIn.chat !== (conversationIdRef.current ?? '') || completeIn.place !== (isPlace(environment) ? environment : 'cloud'))) {
+        setError('The chat, connection or workspace changed. Review the task and confirm again.');
+        stillWaits();
+        return;
+      }
       if (!conversationIdRef.current && knownRunsRef.current.some((r) => r.mine && !r.conversationId)) { stillWaits(); return; }
       // The transcript as it stood BEFORE any optimistic mutation. `messages`
       // is captured from the render this callback was built in, and the
@@ -3094,7 +3105,6 @@ export function useChatSession(
       // Read now, with the prompt: the classifier below can answer a turn later, after
       // the user has switched to a chat that works somewhere else.
       // The conversation's environment as chosen: a computer's id, or a sandbox in this tab.
-      const environment = workspaceDeviceGetterRef.current?.() || undefined;
       const projectId = conversationIdRef.current ? undefined : projectGetterRef.current?.();
       const { workspaceDeviceId, sandbox, sandboxCan } = environmentForRun(environment);
       // Only a first turn takes the slot: a send in a chat with an id must not wipe the record
@@ -3199,7 +3209,8 @@ export function useChatSession(
             // On Auto the run asks for one when the request needs it. A fast answer runs nothing.
             ...(fast && sandbox === 'auto' ? {} : { sandbox, sandboxCan }),
             fastAnswerModel: fast ? (fastAnswerModel() || undefined) : undefined,
-            ...(fast || !commandSummaries(userId) ? {} : { commandSummaries: true }),
+            ...(completeIn ? { completeAutonomous: true } : {}),
+            ...(fast || completeIn || !commandSummaries(userId) ? {} : { commandSummaries: true }),
             // Advanced per-tier generation params (omitted when none are set,
             // and moot for a fast answer, which is a single direct call).
             tierParams: fast ? undefined : (() => { const tp = tierParams(); return Object.keys(tp).length ? tp : undefined; })(),
@@ -3226,12 +3237,14 @@ export function useChatSession(
         // — so the byte check on the raw text above cannot bound the frame by
         // itself. Past the ceiling the frame is dropped with no ack at all, so
         // this has to be caught here or not at all.
-        const tooBig = payloadTooLargeError(payload);
-        if (tooBig) {
+        const refusal = completeIn && !socket.connected
+          ? 'The connection closed before the run began. Confirm again once connected.'
+          : payloadTooLargeError(payload);
+        if (refusal) {
           // Idle only if nothing else is going: runs in other chats keep the window busy.
           setBusy(knownRunsRef.current.length > 0 || runOriginsRef.current.size > 0 || unnamedRunsRef.current > 0);
           setStatus(null);
-          setError(tooBig);
+          setError(refusal);
           // THROUGH `cancelPendingSend`, not a restore of its own.
           //
           // This is the same cancellation as Stop and the reconnect, reached
@@ -3281,6 +3294,7 @@ export function useChatSession(
         // idle these are empty, since the last ending cleared them.
         knownRunsRef.current = [...knownRunsRef.current, {
           runId: thisRunId,
+          ...(completeIn ? { completeAutonomous: true } : {}),
           ...(payload.conversationId ? { conversationId: payload.conversationId } : {}),
           // THIS PANE'S OWN, which nothing else can tell. On a first turn the
           // run has no conversation on either side, so without this a blank
@@ -3482,7 +3496,7 @@ export function useChatSession(
     [socket, busy, conversationId, providers, skillId, routingMode, forceTier, thinking, webSearch, browserMode, webSearchConfig, messages, reloadActivePath, cancelPendingSend, userId],
   );
 
-  const send = useCallback((input: SendInput) => runChat(input.prompt, input.attachments, true, input.fast, undefined, input.waited), [runChat]);
+  const send = useCallback((input: SendInput) => runChat(input.prompt, input.attachments, true, input.fast, undefined, input.waited, input.completeIn), [runChat]);
 
   // Ask the server to abort the in-flight run. The run still resolves (with
   // whatever completed), so the normal ack path finalises the message; we just
@@ -3784,6 +3798,7 @@ export function useChatSession(
    * cannot be named at all.
    */
   const busyHere = busy && busyHereNow();
+  const completeActive = busyHere && knownRunsRef.current.some((r) => r.completeAutonomous && shownRuns().includes(r.runId));
   /** How many runs this pane carries, named or not (the plan's limit counts every one). */
   const runCount = busy ? Math.max(knownRunsRef.current.length, originCount(runOriginsRef.current) + unnamedRunsRef.current) : 0;
   /**
@@ -3819,7 +3834,7 @@ export function useChatSession(
 
   return {
     messages, send, stop, regenerate, editMessage, deleteMessage: deleteMessageById, selectSibling,
-    busy, busyHere, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, readTranscript, loadMessages, readAgain: reloadActivePath, runningConversationIds, going,
+    busy, busyHere, completeActive, runCount, startWaits, lastStart, error, status, lastTokens, lastSaved, conversationId, activeConversation: currentConversation, readTranscript, loadMessages, readAgain: reloadActivePath, runningConversationIds, going,
     setConversationId: selectConversation,
     contextTokens, contextWindow,
     routingMode, setRoutingMode, forceTier, setForceTier, thinking, setThinking, webSearch, setWebSearch, browserMode, setBrowserMode, approval,

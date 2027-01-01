@@ -184,16 +184,28 @@ describe('the consent question', () => {
 });
 
 describe('a served run', () => {
-  async function opened(h: ReturnType<typeof harness>, tools = ['file_read', 'file_write', 'shell']) {
+  async function opened(h: ReturnType<typeof harness>, tools = ['file_read', 'file_write', 'shell'], completeAutonomous = false) {
     h.ws.enable();
     const s = h.served.at(-1)!;
     const p = s.askUser(run());
-    h.ws.answer(h.last('workspace:ask').id, { folder: PROJ, tools });
+    h.ws.answer(h.last('workspace:ask').id, { folder: PROJ, tools, completeAutonomous });
     const consent = (await p)!;
     const executor = await s.open(consent, run());
     const exec = h.executors.at(-1);
     return { s, consent, executor, exec };
   }
+
+  it('takes Complete Autonomous only at local consent, without lending that choice to another run', async () => {
+    const h = harness();
+    const { s, exec, consent } = await opened(h, ['shell'], true);
+    const ask = (signal = new AbortController().signal) => exec.ask({ tool: 'shell', input: {}, risk: { level: 'risky', reason: 'test' }, signal });
+    expect(consent).not.toHaveProperty('completeAutonomous');
+    expect(await ask()).toBe(true);
+    expect(await ask(AbortSignal.abort())).toBe(false);
+    s.onServing!(null);
+    await opened(h);
+    expect(await ask()).toBe(false);
+  });
 
   it('builds the executor over the chosen folder with its own privacy rules and checkpoints, and only the allowed tools', async () => {
     const h = harness();

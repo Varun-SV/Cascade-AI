@@ -184,6 +184,7 @@ const folderKey = (folder: string): string => folder.replace(/[\\/]+/g, '/').rep
 
 /** Which website the window should show when it joins a run already in progress. */
 interface DesktopProgress extends RunProgress {
+  completeAutonomous?: boolean;
   site?: { sessionId: string; folder: string; page?: string; assets?: string[] };
 }
 
@@ -419,8 +420,19 @@ export class DashboardServer {
       return { refused, snapshot: settingsSnapshot(this.config) };
     });
 
-    this.socket.onCascadeRun(async (prompt, model, socketId, requestedSessionId, forceTier, attachmentIds = [], thinking, waited, sandbox) => {
+    this.socket.onCascadeRun(async (prompt, model, socketId, requestedSessionId, forceTier, attachmentIds = [], thinking, waited, sandbox, completeIn) => {
       const sessionId = requestedSessionId ?? randomUUID();
+      // Only a direct send from the desktop itself, for the exact place the
+      // person saw. Never interpret an expired sandbox choice as local access.
+      const complete = completeIn !== undefined;
+      if (this.progress.get(sessionId)?.completeAutonomous) { this.showRun(sessionId, socketId); return; }
+      if (complete && (!this.isDesktopWindow(socketId) || waited !== undefined || this.isWorking()
+        || completeIn !== (sandbox ? 'sandbox:' + sandbox : 'folder:' + this.workspacePath))) {
+        this.socket.emitToSocket(socketId, 'session:error', {
+          sessionId, error: 'Complete Autonomous could not start. Check the open folder and confirm again in the desktop app once it is idle.',
+        });
+        return;
+      }
       if (!this.admit(sessionId, waited, socketId)) return;
       const abortController = new AbortController();
       this.activeControllers.set(sessionId, abortController);
@@ -457,6 +469,7 @@ export class DashboardServer {
       this.saidEarly.set(sessionId, []);
       this.dropMissed(sessionId);
       const progress: DesktopProgress = new RunProgress();
+      if (complete) progress.completeAutonomous = true;
       this.progress.set(sessionId, progress);
       // The window need not have the Changes pane open. A command can write a page too,
       // and even an edit with the same line count should refresh it. No tool output goes out.
@@ -475,7 +488,7 @@ export class DashboardServer {
       });
       for (const event of ['stream:token', 'stream:replace', 'tier:status', 'tier:thinking']) cascade.on(event, (e: Record<string, unknown>) => progress.take(event, e));
       if (this.currentPageProvider && !sandbox) cascade.setCurrentPageProvider(this.currentPageProvider);
-      if (this.browserController && !sandbox) cascade.setBrowserController(this.browserController, this.browserActorRelease);
+      if (this.browserController && !sandbox && !complete) cascade.setBrowserController(this.browserController, this.browserActorRelease);
 
       // Addressed by session, not by the socket that started the run: a
       // reconnect gives the same client a NEW socket id, and events aimed at
@@ -533,7 +546,7 @@ export class DashboardServer {
       });
 
       await this.undoing;
-      const checkpoint: Awaited<ReturnType<DashboardServer['beginCheckpoint']>> = sandbox ? { options: {}, end: () => undefined } : await this.beginCheckpoint(cfg, folder, prompt);
+      const checkpoint: Awaited<ReturnType<DashboardServer['beginCheckpoint']>> = sandbox ? { options: {}, end: () => undefined } : await this.beginCheckpoint(complete ? { ...cfg, autonomy: 'auto' } : cfg, folder, prompt);
       unrecorded = checkpoint.problem;
       if (!sandbox) this.tellMissed(sessionId, checkpoint.missed, (event, data) => this.emitToSessionClients(socketId, sessionId, event, data));
       let place: Awaited<ReturnType<typeof openPageSandbox>> | undefined;
@@ -572,6 +585,7 @@ export class DashboardServer {
           sessionId,
           ...(files.images.length ? { images: files.images } : {}),
           ...checkpoint.options,
+          ...(complete ? { completeAutonomous: true } : {}),
           signal: abortController.signal,
           approvalCallback: this.makeApprovalCallback(sessionId, socketId),
         });
@@ -676,11 +690,13 @@ export class DashboardServer {
       pending.resolve({ approved: !!approved, always: !!always });
     });
 
-    this.socket.onSessionSteer((said) => {
+    this.socket.onSessionSteer((said, socketId) => {
       // How it stands comes back as `session:steered`. A hint to one worker has no such thing.
-      const steered = this.steerSessions(said);
+      const steered = this.steerSessions(said, this.isDesktopWindow(socketId));
       if (steered && said.nodeId) this.socket.broadcast('session:message-injected', { ...said, steered, requestedAt: new Date().toISOString() });
-    }, (said) => this.unsteer(said));
+    }, (said, socketId) => {
+      if (!this.progress.get(said.sessionId)?.completeAutonomous || this.isDesktopWindow(socketId)) this.unsteer(said);
+    });
   }
 
   /** Wire the host's browser view in (desktop only). */
@@ -1268,13 +1284,15 @@ export class DashboardServer {
    * when none is named. Its managers take it in and the administrator is told,
    * unless it is meant for one worker alone. Returns how many runs heard it.
    */
-  private steerSessions(said: SaidToRun): number {
+  private steerSessions(said: SaidToRun, desktop = false): number {
     const { message, sessionId, nodeId, id, as } = said;
+    // A dashboard broadcast or a REST client cannot add work to this grant.
+    if (sessionId && this.progress.get(sessionId)?.completeAutonomous && !desktop) return 0;
     const early = sessionId ? this.saidEarly.get(sessionId) : undefined;
     if (early) return early.push(said) && 1;
     const targets = sessionId
       ? [this.activeSessions.get(sessionId)].filter((c): c is NonNullable<typeof c> => !!c)
-      : [...this.activeSessions.values()];
+      : [...this.activeSessions].filter(([sid]) => !this.progress.get(sid)?.completeAutonomous).map(([, run]) => run);
     for (const cascade of targets) {
       if (nodeId) cascade.injectGuidance(message, nodeId);
       else cascade.steer(message, { id, as });
@@ -1318,7 +1336,7 @@ export class DashboardServer {
     for (const [id, of] of this.gone) if (of === sessionId) this.socket.emitToSocket(socketId, 'session:unsteered', { sessionId, id });
     const progress = this.progress.get(sessionId);
     if (progress) {
-      this.socket.emitToSocket(socketId, 'run:progress', { sessionId, ...progress.soFar(), steered: this.activeSessions.get(sessionId)?.steered() ?? [] });
+      this.socket.emitToSocket(socketId, 'run:progress', { sessionId, ...progress.soFar(), ...(progress.completeAutonomous ? { completeAutonomous: true } : {}), steered: this.activeSessions.get(sessionId)?.steered() ?? [] });
       if (progress.site) this.socket.emitToSocket(socketId, 'site:changed', progress.site);
     }
     // Not while one is getting ready: it is told of that as it goes.
@@ -1335,7 +1353,7 @@ export class DashboardServer {
   private hearOut(sessionId: string): void {
     const early = this.saidEarly.get(sessionId) ?? [];
     this.saidEarly.delete(sessionId);
-    for (const said of early) this.steerSessions(said);
+    for (const said of early) this.steerSessions(said, true);
   }
 
   private recordSessionTask(sessionId: string, taskId: string, folder: string): void {
@@ -2193,6 +2211,7 @@ export class DashboardServer {
 
       const requestedSessionId = typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined;
       const sessionId = requestedSessionId ?? randomUUID();
+      if (this.progress.get(sessionId)?.completeAutonomous) { res.status(409).json({ error: BUSY_FILES }); return; }
       res.json({ sessionId, status: 'ACTIVE' });
 
       const prompt = body.prompt;
