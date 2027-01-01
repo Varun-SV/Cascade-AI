@@ -458,7 +458,7 @@ export class SlashCommandRegistry {
 
     this.register({
       command: '/auto',
-      description: 'Toggle autonomous (hands-off) mode  /auto [on | off | status]',
+      description: 'Auto mode  /auto [on | off | status] or /auto complete <task> for one run without prompts',
       args: ['on', 'off', 'status'],
       handler: (args, ctx) => ({ output: ctx.onAuto(args), handled: true }),
     });

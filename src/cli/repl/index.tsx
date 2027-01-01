@@ -381,6 +381,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   const stdout = out as NodeJS.WriteStream | undefined; // Ink says only that it is a stream
   const [theme, setTheme] = useState<Theme>(() => getTheme(themeName));
   const [input, setInput] = useState('');
+  const [confirmTask, setConfirmTask] = useState<string | null>(null);
+  const [completeActive, setCompleteActive] = useState(false);
   const [inputHistory, setInputHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -482,7 +484,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   const sessionTitleGeneratedRef = useRef(false);
   const rootTierIdRef = useRef<'T1' | 't2-root' | 't3-root'>('T1');
   const SLASH_PAGE_SIZE = 8;
-  const isTypingCommand = input.startsWith('/');
+  const isTypingCommand = !confirmTask && input.startsWith('/');
   // Full list of matching commands (names only — used for index cycling & Tab)
   const slashCompletions = isTypingCommand ? (
     input.startsWith('/identity ')
@@ -1242,6 +1244,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         const cascade = cascadeRef.current;
         if (!cascade) return 'Not ready yet.';
         const sub = (args[0] ?? '').toLowerCase();
+        if (sub === 'complete') return 'When idle, enter /auto complete <task> and confirm to run once without prompts.';
         if (sub === 'on' || sub === 'enable') {
           cascade.setAutonomy('auto');
           // The REPL's copy too: a later /settings change hands it to Cascade
@@ -1254,7 +1257,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
           config.autonomy = 'manual';
           return '✔ Auto mode off. Cascade asks before each change, and before running its plan if you set that in /settings.';
         }
-        return `Auto mode is ${cascade.getAutonomy() === 'auto' ? 'on' : 'off'}. /auto on or /auto off; /settings autonomy for the rest.`;
+        return `Auto mode is ${cascade.getAutonomy() === 'auto' ? 'on' : 'off'}. /auto on or /auto off. Use /auto complete <task> for one run without prompts.`;
       },
       onPlan: async (args) => {
         const cascade = cascadeRef.current;
@@ -1320,7 +1323,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   slashCommandRef.current = handleSlashCommand;
 
   /** Runs one message: typed just now, or typed during the last run to come after it. */
-  const runPrompt = useCallback(async (trimmed: string) => {
+  const runPrompt = useCallback(async (trimmed: string, completeAutonomous = false) => {
+    setConfirmTask(null);
     const timestamp = new Date().toISOString();
     dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'user', content: trimmed, timestamp } });
     persistMessage('user', trimmed, timestamp);
@@ -1339,6 +1343,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       dispatch({ type: 'ADD_MESSAGE', message: { id: randomUUID(), role: 'error', content: 'Cascade not initialised. Check your configuration and restart.', timestamp: new Date().toISOString() } });
       return;
     }
+    setCompleteActive(completeAutonomous);
     mark({ type: 'began', sessionId: TERMINAL });
     treeNodesRef.current.clear(); rebuildTree(); setTreeScrollOffset(0);
     activityRef.current.clear();
@@ -1513,13 +1518,14 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       if (checkpoint) sessionCheckpointsRef.current.add(checkpoint.n);
       setLastCheckpoint(checkpoint);
       // Otherwise it asks before each change, and there is nothing that happens unseen.
-      const missed = cascade.getAutonomy() === 'auto' ? missedNoticeRef.current.of('here', checkpoint) : null;
+      const missed = !completeAutonomous && cascade.getAutonomy() === 'auto' ? missedNoticeRef.current.of('here', checkpoint) : null;
       if (missed) dispatch({ type: 'ADD_NOTICE', message: { id: randomUUID(), role: 'system', content: describeMissed(missed), timestamp: new Date().toISOString() } });
       if (readOnlyRef.current) cascade.injectGuidance(READ_ONLY_GUIDANCE);
       const runSignal = runAbortRef.current.signal;
       const running = cascade.run({
         prompt: trimmed,
         workspacePath,
+        ...(completeAutonomous ? { completeAutonomous: true } : {}),
         undoable: checkpoint !== null,
         // …and whether a file a call names is one the checkpoint records.
         ...(checkpoint ? { checkpointed: (paths: string[]) => checkpointsRef.current!.covers(paths) } : {}),
@@ -1655,6 +1661,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
       setCancelAttempted(false);
       setCancelling(false);
       earlyRef.current = null;
+      setCompleteActive(false);
       mark({ type: 'over', sessionId: TERMINAL, steered, well: endedWell });
       dispatch({ type: 'SET_EXECUTING', isExecuting: false });
     }
@@ -1713,6 +1720,25 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     await runPrompt(trimmed);
   }, [handleSlashCommand, slashCompletions, slashIndex, state.isExecuting, runPrompt, say]);
 
+  // Only a submission from the terminal can confirm. Queued tasks, retries,
+  // slash command expansions and resumed work never go through this gate.
+  const submitTyped = (value: string) => {
+    if (confirmTask) {
+      setInput('');
+      setConfirmTask(null);
+      if (value === 'RUN' && !state.isExecuting && !commandRunning) void runPrompt(confirmTask, true);
+      return;
+    }
+    const task = /^\/auto\s+complete\s+([\s\S]+)$/i.exec(value.trim())?.[1];
+    if (task && !state.isExecuting && !commandRunning) {
+      setHistoryIndex(null);
+      setInput('');
+      setConfirmTask(task);
+      return;
+    }
+    void handleSubmit(value);
+  };
+
   // What was typed to come next goes by itself once the run is over.
   const goesNow = nextToGo(said, TERMINAL, state.isExecuting);
   useEffect(() => {
@@ -1742,6 +1768,10 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
   }, [asking, dictating, dictationStage, dictation]);
 
   useInput((_input, key) => {
+    if (confirmTask) {
+      if (key.escape || (key.ctrl && _input === 'c')) { setConfirmTask(null); setInput(''); }
+      return;
+    }
     if (!asking) {
       const talk = key.ctrl && _input === 't';
       if (dictating && !(key.ctrl && _input === 'c')) {
@@ -1977,7 +2007,7 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         workspacePath={workspacePath}
         isExecuting={state.isExecuting}
         activeTier={state.agentTree?.status === 'ACTIVE' ? 'T1' : undefined}
-        autonomy={cascadeRef.current?.getAutonomy() ?? (config.autonomy === 'auto' ? 'auto' : 'manual')}
+        autonomy={completeActive ? 'complete' : cascadeRef.current?.getAutonomy() ?? (config.autonomy === 'auto' ? 'auto' : 'manual')}
         checkpoint={lastCheckpoint?.n ?? null}
         {...(runStartedAt !== null ? { elapsedMs: (runEndedAt ?? now) - runStartedAt } : {})}
       />
@@ -2132,6 +2162,15 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
 
       <DictationLine theme={theme} />
       <SaidLines lines={saidNow} theme={theme} />
+      {confirmTask && (
+        <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
+          <Text bold color="yellow">⚠ Complete Autonomous · One run in {sanitizeTerminalInput(workspacePath)}</Text>
+          <Text>{redactSecrets(confirmTask)}</Text>
+          <Text>Cascade can run commands, change or delete files and send data without asking. Some actions cannot be undone.</Text>
+          <Text>Only proceed in a trusted folder. Without a sandbox, commands have your computer permissions. Spending limits still apply.</Text>
+          <Text bold>Type RUN and press Enter to start. Esc cancels.</Text>
+        </Box>
+      )}
       <Box borderStyle="round" borderColor={(quitAttempted || cancelAttempted || cancelling) ? 'red' : (state.isStreaming ? theme.colors.accent : theme.colors.border)} paddingX={2} flexDirection="column">
         {cancelling ? (
           <Box marginBottom={0}>
@@ -2169,8 +2208,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
               // input-lock window can still pass through values we'd rather drop.
               setInput(sanitizeTerminalInput(val));
             }}
-            onSubmit={handleSubmit}
-            placeholder={state.isExecuting ? 'Ask for progress, change the task, or queue another…' : 'Ask Cascade anything… (/help for commands)'}
+            onSubmit={submitTyped}
+            placeholder={confirmTask ? 'RUN to confirm, anything else cancels' : state.isExecuting ? 'Ask for progress, change the task, or queue another…' : 'Ask Cascade anything… (/help for commands)'}
           />
         </Box>
       </Box>

@@ -1588,6 +1588,12 @@ export interface CascadeRunOptions {
   /** Set false for a callback that answers automatically, so no command review is requested. */
   interactiveApprovals?: boolean;
   /**
+   * The person explicitly confirmed this one interactive run in a trusted
+   * workspace. Allows risky commands without asking. Never copy from settings,
+   * saved chats, queued messages or a job. Does not grant browser access.
+   */
+  completeAutonomous?: boolean;
+  /**
    * The host checkpoints the project around this run, so a change to it can
    * be undone. In auto mode (`autonomy: 'auto'`) a call that only makes such
    * a change then goes ahead without asking; only a risky one asks (see

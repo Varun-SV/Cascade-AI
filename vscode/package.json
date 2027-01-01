@@ -2,7 +2,7 @@
   "name": "cascade-ai-vscode",
   "displayName": "Cascade AI",
   "description": "Ask about your code and watch a team of AI agents plan, do the work and check the answer. Works with your own AI providers.",
-  "version": "1.9.3",
+  "version": "1.10.0",
   "publisher": "varunsv",
   "preview": true,
   "license": "MIT",

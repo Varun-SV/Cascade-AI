@@ -220,7 +220,7 @@ declare global {
         disable(): Promise<WorkspaceStatus | { error: string }>;
         clearDefaults(): Promise<WorkspaceStatus | { error: string }>;
         pickFolder(): Promise<{ canceled: true } | { ok: true; folder: string; name: string } | { error: string }>;
-        answer(id: number, a: { folder: string; tools: string[]; labelMode: 'device' | 'folder' } | null): Promise<{ ok: true } | { error: string }>;
+        answer(id: number, a: { folder: string; tools: string[]; labelMode: 'device' | 'folder'; completeAutonomous?: boolean } | null): Promise<{ ok: true } | { error: string }>;
         answerCall(id: number, answer: 'allow' | 'deny' | 'all'): Promise<{ ok: true } | { error: string }>;
         stop(): Promise<{ ok: true } | { error: string }>;
         undo(): Promise<{ ok: true; restored: number; removed: number; skipped: number } | { error: string }>;
@@ -432,11 +432,11 @@ export function App() {
     socket.on('site:changed', (data: Parameters<typeof siteChanged>[0]) => { dispatch(siteChanged(data)); });
 
     // The session just opened has a run going on: what it has done so far, and what was said to it.
-    socket.on('run:progress', (data: { sessionId?: string; agents?: TierStatus[]; thinking?: Array<{ tierId: string; call: number; text: string }>; text?: string; steered?: Said[] }) => {
+    socket.on('run:progress', (data: { sessionId?: string; completeAutonomous?: boolean; agents?: TierStatus[]; thinking?: Array<{ tierId: string; call: number; text: string }>; text?: string; steered?: Said[] }) => {
       const { sessionId } = data ?? {};
       if (!sessionId) return;
       dispatch(runShown({
-        sessionId, text: data.text ?? '',
+        sessionId, text: data.text ?? '', completeAutonomous: data.completeAutonomous,
         agents: (data.agents ?? []).filter(isSomeone).map((a) => nodeOf({ ...a, sessionId })),
         thinking: (data.thinking ?? []).map((t) => ({ id: t.tierId, call: t.call, text: t.text })),
       }));

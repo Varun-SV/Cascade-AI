@@ -673,6 +673,7 @@ export default function App({ user, config, onSignedOut }: Props) {
             messages={chat.messages}
             // This chat's run only: a run left going in another chat is not this one's progress.
             busy={chat.busyHere}
+            completeActive={chat.completeActive}
             // Other chats may run alongside, up to the plan's limit: at the limit, this one waits.
             elsewhereBusy={waitsForOthers}
             error={chat.error}

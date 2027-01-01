@@ -79,6 +79,12 @@ export class PermissionEscalator extends EventEmitter {
   private t2Evaluator?: T2Evaluator;
   private t1Evaluator?: T1Evaluator;
   private commandReviewer?: CommandReviewer;
+  private complete?: { record: (tool: string, allowed: boolean) => void; active: () => boolean };
+
+  /** One run's explicit consent. Never write an "always" decision to either cache. */
+  setCompleteAutonomous(record: (tool: string, allowed: boolean) => void, active: () => boolean): void {
+    this.complete = { record, active };
+  }
 
   setCommandReviewer(review: CommandReviewer): void {
     this.commandReviewer = review;
@@ -160,6 +166,19 @@ export class PermissionEscalator extends EventEmitter {
 
   private async decide(req: PermissionRequest, signal?: AbortSignal): Promise<PermissionDecision> {
     if (signal?.aborted) return withdrawn(req);
+    if (this.complete) {
+      if (!this.complete.active()) return withdrawn(req);
+      // Consent covers commands (including commands set to ask each time).
+      // Personal browser actions and untrusted generated tools keep their
+      // separate consent boundary, so they are refused without a prompt.
+      const approved = !req.askPerson && req.toolName !== 'browser_control'
+        && !(req.forceReprompt && req.requestedBy.startsWith('dynamic_tool:'));
+      this.complete.record(req.toolName, approved);
+      return {
+        requestId: req.id, approved, decidedBy: 'T1',
+        reasoning: approved ? 'Complete Autonomous for this run' : 'Requires separate personal consent',
+      };
+    }
     // An undoable call is only undoable if the checkpoint records what it
     // writes: a file the .gitignore leaves out (local-data/, .env) would be
     // overwritten with nothing to put it back. Settled first, so an earlier
@@ -388,6 +407,7 @@ export class PermissionEscalator extends EventEmitter {
 
   /** Deny all pending user decisions (used on task cancel) */
   cancelAllPending(): void {
+    if (this.complete) this.complete.active = () => false;
     for (const [id, resolver] of this.pendingUserDecisions) {
       resolver({ requestId: id, approved: false, decidedBy: 'USER', reasoning: 'Task cancelled' });
     }

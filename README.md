@@ -558,6 +558,21 @@ Dangerous tools ask for approval before they run (`tools.requireApprovalFor`, de
 
 The question says who asks, exactly what, why, and whether `/undo` can take it back. Budget caps remain the hard stop.
 
+#### ⚠ Complete Autonomous
+
+Only use this mode for a task and workspace you trust. **Cascade can run all permitted commands, change or delete files and send data without asking. Some actions cannot be undone.** Review the chat history, attachments, connected services and project instructions before you confirm. Commands may run with your computer permissions where no operating system sandbox is available.
+
+| Where | How to start one task |
+| --- | --- |
+| Desktop chat or Code | Enter your task, open **Options → Complete Autonomous**, check the folder or sandbox, then choose **Run without prompts**. |
+| Web | Select the environment first. Enter a task, open **Tools → Complete Autonomous** and confirm. On a phone, open **Options** first. Browser and Fast answer must be off. Auto stays in Cloud for this run. Select a sandbox or a paired computer first if you need a terminal. |
+| CLI or a VS Code integrated terminal | In Cascade, enter `/auto complete Run the tests and fix the failures`. Review the task and folder, then type `RUN` and press Enter. Esc cancels. The VS Code sidebar stays read-only. |
+| Paired computer | Also confirm on the computer. Choose the folder and tools, then check **Complete Autonomous for this run** in the desktop consent window. In `cascade workspace serve`, add ` RUN` after the tool preset number at the consent prompt. Only the selected tools are allowed. |
+
+This covers plan review, clarifications, context processing and risky commands, including commands normally set to **Always ask first**. Command summaries are skipped. Spending limits, disabled tools, **Never run commands**, privacy rules and the available sandbox still apply. Cascade declines requests for separate personal consent, including new untrusted MCP servers. It does not control your signed-in browser.
+
+Watch the activity log and use **Stop** (Esc in the CLI) to end the run. A change you send to that running task has the same permissions. A new task, queued message or retry uses your usual settings. This choice cannot be saved in a project. SDK hosts can pass `completeAutonomous: true` to `cascade.run` after confirming the task with the user.
+
 **Command summaries** add a short AI explanation to shell and Git commands that need your approval in Auto or Manual mode. Check the command itself before you decide. The reviewer has no tools and cannot approve or run anything.
 
 - In desktop or web settings, open **Advanced** and turn on **Command summaries**. If you use a paired computer, update its desktop app or CLI to 1.9.3 or later. The explanation appears on the web while you approve or deny on the computer.
@@ -699,6 +714,7 @@ Options: `-p, --prompt`, `-t, --theme`, `-w, --workspace <path>`, `-i, --identit
 | `/steer <change>` · `/next <request>` | Change the running task; say what comes after it |
 | `/depth [auto\|quick\|standard\|thorough]` | How much of the organization runs: Quick is one agent, Thorough adds a planner, review and a fix pass |
 | `/auto [on\|off\|status]` | Auto mode |
+| `/auto complete <task>` | Review and confirm one Complete Autonomous run |
 | `/continue [tokens]` | Resume the last task that hit its token budget |
 | `/budget [set <$> \| clear]` | Session budget cap |
 | **Seeing inside** | |

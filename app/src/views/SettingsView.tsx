@@ -951,6 +951,9 @@ export function SettingsView({ socket }: Props) {
                 </p>
               </AdvGroup>
               <AdvGroup title="Autonomy & approvals">
+                <p style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-muted)', margin: 0 }}>
+                  To run one task without prompts, type it in chat and choose Options → Complete Autonomous. Your usual mode resumes afterwards.
+                </p>
                 <AdvSelect label="Autonomy" hint="auto = hands-off: plan gate and non-dangerous tools auto-approve; dangerous tools still ask" value={adv.autonomy} options={['manual', 'auto']} onChange={(v) => setAdvField('autonomy', v as AdvancedSettings['autonomy'])} />
                 <AdvSelect label="Plan approval" hint="When to pause for the boardroom plan review before workers spawn" value={adv.planApproval} options={['never', 'complex', 'all', 'always']} onChange={(v) => setAdvField('planApproval', v as AdvancedSettings['planApproval'])} />
                 <AdvNumber label="Approval timeout (s)" hint="Seconds to wait on a tool-approval decision before DENYING for safety" value={adv.approvalTimeoutMs / 1000} onChange={(n) => setAdvField('approvalTimeoutMs', Math.round(n * 1000))} />

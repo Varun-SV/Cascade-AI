@@ -106,6 +106,28 @@ function renderComposer(over: Partial<React.ComponentProps<typeof Composer>> = {
 }
 
 describe('the composer menus', () => {
+  it('confirms Complete Autonomous for only the task shown and leaves the draft intact on Cancel', () => {
+    const { onSend } = renderComposer();
+    const box = screen.getByLabelText('Message Cascade');
+    fireEvent.change(box, { target: { value: 'first' } });
+    const review = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /Complete Autonomous/ }));
+      expect(screen.getByRole('dialog', { name: /Complete Autonomous/ })).toHaveTextContent('Some actions can’t be undone');
+    };
+    review();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(box).toHaveValue('first');
+    expect(onSend).not.toHaveBeenCalled();
+    review();
+    fireEvent.click(screen.getByRole('button', { name: 'Run without prompts' }));
+    fireEvent.change(box, { target: { value: 'second' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(vi.mocked(onSend).mock.calls.map(([input]) => [input.prompt, input.completeIn])).toEqual([
+      ['first', { chat: '', place: 'cloud' }], ['second', undefined],
+    ]);
+  });
+
   it('Fast answer applies to the next message only', () => {
     const { onSend } = renderComposer();
     fireEvent.click(screen.getByRole('button', { name: /^Auto/ }));

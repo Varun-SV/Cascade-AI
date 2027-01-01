@@ -122,6 +122,28 @@ describe.skipIf(!hasSqlite)('a run of the desktop app in a sandbox', () => {
     window.once('session:error', (e: { error: string }) => done({ error: e.error }));
     window.emit('cascade:run', { prompt: 'Add these up', sessionId: 'chat', ...(sandbox ? { sandbox } : {}) });
   });
+  it('accepts one confirmation from a desktop window in this folder, never from the dashboard, a queue or another folder', async () => {
+    const completeIn = 'folder:' + path.join(dir, 'project');
+    const issue = (extra: object) => new Promise<string>((done) => {
+      window.once('session:error', (e: { error: string }) => done(e.error));
+      window.once('session:complete', () => done('ran'));
+      window.emit('cascade:run', { prompt: 'Check changes', sessionId: 'chat', completeIn, ...extra });
+    });
+    Object.assign(server, { desktopToken: 'fixture' });
+    expect(await issue({})).toContain('could not start');
+    window.disconnect();
+    window.auth = { token: 'fixture' };
+    window.connect();
+    await new Promise<void>((r) => { window.once('connect', () => r()); });
+    expect(await issue({ waited: 'queued' })).toContain('could not start');
+    expect(await issue({ completeIn: completeIn + '-other' })).toContain('could not start');
+    expect(await issue({ completeIn: 'sandbox:python' })).toContain('could not start');
+    expect(runs).toHaveLength(0);
+    expect(await issue({})).toBe('ran');
+    expect(vi.mocked(Cascade.prototype.run).mock.calls[0]?.[0].completeAutonomous).toBe(true);
+    await send();
+    expect(vi.mocked(Cascade.prototype.run).mock.calls[1]?.[0].completeAutonomous).toBeUndefined();
+  });
   /** A window with a sandbox in it, which says what it was asked to run. */
   const serve = () => {
     const ran: unknown[] = [];

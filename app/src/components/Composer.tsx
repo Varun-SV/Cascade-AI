@@ -23,7 +23,7 @@ interface Props {
   dictation: DictationControl;
   running: boolean;
   canSend: boolean;
-  onSend: () => void;
+  onSend: (complete?: boolean) => void;
   onStop: () => void;
   compact?: boolean;
   /** What an empty chat's box says. */
@@ -37,8 +37,10 @@ export function Composer({ boxRef, text, onText, files, onAddFiles, onRemoveFile
   const dispatch = useAppDispatch();
   const model = useAppSelector((s) => s.app.activeModel.chat);
   const fileInput = useRef<HTMLInputElement>(null);
+  const completeActive = useAppSelector((s) => s.app.completeActive);
   return (
     <div className="cx-box task-input-bar" onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { const dropped = Array.from(e.dataTransfer.files).filter(picture); if (dropped.length) { e.preventDefault(); onAddFiles(dropped); } }}>
+      {running && completeActive && <div role="status" className="cx-complete-active">⚠ Complete Autonomous · Running without prompts</div>}
       {(files.length > 0 || uploading || problem) && (
         <div className="cx-files">
           {files.map((f) => <AttachmentChip key={f.id} file={f} compact={compact} onRemove={() => onRemoveFile(f.id)} />)}
@@ -71,12 +73,12 @@ export function Composer({ boxRef, text, onText, files, onAddFiles, onRemoveFile
         <button type="button" className="cx-icon" aria-label="Add pictures" title="Add pictures" disabled={uploading || files.length >= MAX_FILES} onClick={() => fileInput.current?.click()}><Plus size={17} /></button>
         <ModelPicker value={model} onChange={(id) => dispatch(setActiveModelChat(id))} />
         <PlacePicker compact={compact} />
-        <Options compact={compact} />
+        <Options compact={compact} canRun={canSend && !running} onComplete={() => onSend(true)} text={text} files={files} />
         {!compact && <ChatGptPlanBadge model={model} />}
         <span className="is-last" />
         <DictationButton control={dictation} />
         {running && <button type="button" className="cx-round is-stop" aria-label="Stop" title="Stop" onClick={onStop}><Square size={12} fill="currentColor" /></button>}
-        {(!running || text.trim()) && <button type="button" className="cx-round" aria-label="Send" title="Send (Enter)" disabled={!canSend} onClick={onSend}><ArrowUp size={18} /></button>}
+        {(!running || text.trim()) && <button type="button" className="cx-round" aria-label="Send" title="Send (Enter)" disabled={!canSend} onClick={() => onSend()}><ArrowUp size={18} /></button>}
       </div>
     </div>
   );
@@ -100,10 +102,17 @@ function Pick<T extends string>({ label, value, options, disabled, onPick }: { l
 }
 
 /** How much of the organization works on it, and how long its models think. Kept for the next message. */
-function Options({ compact }: { compact?: boolean }) {
+function Options({ compact, canRun, onComplete, text, files }: {
+  compact?: boolean; canRun: boolean; onComplete: () => void; text: string; files: ChatAttachmentRef[];
+}) {
   const dispatch = useAppDispatch();
-  const { forceTier, showSettings, workspacePath } = useAppSelector((s) => s.app);
-  const { open, toggle, box } = useOpened<HTMLDivElement>();
+  const { forceTier, showSettings, workspacePath, place, sessionId, activeSessionId, runActive, connected } = useAppSelector((s) => s.app);
+  const { open, toggle, box, close } = useOpened<HTMLDivElement>();
+  const [review, setReview] = useState(false);
+  // Any change of chat, folder, sandbox or draft invalidates the warning.
+  const draft = JSON.stringify([sessionId, activeSessionId, workspacePath, place, text, files.map((f) => f.id)]);
+  useEffect(() => setReview(false), [open, draft, canRun, connected]);
+  const ready = canRun && connected && (place !== 'here' || !!workspacePath);
   const [thinking, setThinking] = useState<ThinkingLevel>(() => loadThinkingLevel());
   const [noThinking, setNoThinking] = useState(false);
   // Settings is an overlay over this: read the providers again each time it closes, and when
@@ -125,6 +134,20 @@ function Options({ compact }: { compact?: boolean }) {
       </button>
       {open && (
         <div role="dialog" aria-label="Options" className="cx-menu cx-options">
+          {review && ready ? (
+            <section className="cx-complete">
+              <h3>⚠ Complete Autonomous · One run</h3>
+              <strong>{place === 'here' ? workspacePath : place === 'python' ? 'Python sandbox' : 'Linux sandbox'}</strong>
+              <p className="cx-complete-task">{text}</p>
+              <p>Cascade can run commands, change or delete files and send data without asking. Some actions can’t be undone.</p>
+              {place === 'here' && <p>Only proceed in a trusted folder. Without a sandbox, commands run with your computer permissions.</p>}
+              <p>Spending limits still apply. Use Stop to end this run.</p>
+              <div>
+                <button type="button" className="cx-btn" onClick={close}>Cancel</button>
+                <button type="button" className="cx-btn is-no" onClick={() => { close(); onComplete(); }}>Run without prompts</button>
+              </div>
+            </section>
+          ) : <>
           <section>
             <h3>Depth</h3>
             <Pick label="Depth" value={forceTier} options={DEPTHS} onPick={(v) => dispatch(setForceTier(v))} />
@@ -135,6 +158,11 @@ function Options({ compact }: { compact?: boolean }) {
             <Pick label="Thinking" value={noThinking ? 'auto' : thinking} disabled={noThinking} options={THINKING_LEVELS.map((value) => ({ value, label: THINKING_LABELS[value].replace(/^Thinking: /, '') }))} onPick={(v) => { setThinking(v); saveThinkingLevel(v); }} />
             <p>{noThinking ? "Not available: Azure deployments don't take this setting." : 'How long the models think before they answer. Longer costs more.'}</p>
           </section>
+          {!runActive && <section>
+            <button type="button" className="cx-btn" disabled={!ready} onClick={() => setReview(true)}>⚠ Complete Autonomous</button>
+            <p>{ready ? 'Review this task before running it without prompts.' : 'Enter a task while connected to use this mode once.'}</p>
+          </section>}
+          </>}
         </div>
       )}
     </div>

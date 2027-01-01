@@ -359,6 +359,8 @@ export class Cascade extends EventEmitter {
 
   /** What the user says to the run going on (steering/steering.ts); none between runs, or for a one-call answer. */
   private steering?: Steering;
+  /** Set only by run(), never by reconfiguration or a project's settings. */
+  private completeRun?: Steering;
 
   /**
    * Say something to the run that is going on. A small model tells whether it changes the work or is
@@ -461,7 +463,7 @@ export class Cascade extends EventEmitter {
   private async requestMcpApproval(server: { name: string; command?: string; args?: string[]; url?: string }): Promise<boolean> {
     // No listeners → reject. Callers can add a listener BEFORE init() runs
     // when they need to approve servers programmatically.
-    if (this.listenerCount('mcp:approval-required') === 0) {
+    if (this.completeRun || this.listenerCount('mcp:approval-required') === 0) {
       return false;
     }
     return await new Promise<boolean>((resolve) => {
@@ -588,7 +590,7 @@ export class Cascade extends EventEmitter {
 
   private async requestPlanApproval(plan: TaskPlan, taskId: string, critique?: string, summary?: string): Promise<PlanApprovalDecision> {
     // Autonomous mode: skip the boardroom wait and proceed.
-    if (this.config.autonomy === 'auto') {
+    if (this.completeRun || this.config.autonomy === 'auto') {
       return { approved: true };
     }
     if (this.listenerCount('plan:approval-required') === 0) {
@@ -780,7 +782,7 @@ export class Cascade extends EventEmitter {
     // `automatic: true` marks these as the SYSTEM's choice, not a person's —
     // T2 must not read this as the user having reviewed and accepted the
     // section (see EscalationDecision.automatic).
-    if (this.config.autonomy === 'auto') return { action: 'skip', automatic: true };
+    if (this.completeRun || this.config.autonomy === 'auto') return { action: 'skip', automatic: true };
     if (this.listenerCount('escalation:decision-required') === 0) return { action: 'skip', automatic: true };
     if (signal?.aborted) return { action: 'skip', automatic: true };
 
@@ -936,7 +938,7 @@ export class Cascade extends EventEmitter {
     // interrupted; and no listener means the host never wired the event, which
     // is the API and scheduled cases.
     if (this.unattended) return none('no-listener');
-    if (this.config.autonomy === 'auto') return none('no-listener');
+    if (this.completeRun || this.config.autonomy === 'auto') return none('no-listener');
     if (this.listenerCount('clarification:required') === 0) return none('no-listener');
     if (signal?.aborted) return none('aborted');
 
@@ -1082,7 +1084,7 @@ export class Cascade extends EventEmitter {
   private async requestContextApproval(info: {
     inputTokens: number; windowTokens: number; multiplier: number; estChunks: number;
   }): Promise<boolean> {
-    if (this.listenerCount('context:approval-required') === 0) return true;
+    if (this.completeRun || this.listenerCount('context:approval-required') === 0) return true;
     return await new Promise<boolean>((resolve) => {
       const timeout = setTimeout(() => {
         if (this.pendingContextApproval) {
@@ -1466,7 +1468,7 @@ export class Cascade extends EventEmitter {
     enabled: boolean,
     features: BrowserControlFeatures = {},
   ): void {
-    if (this.unattended) return;
+    if (this.unattended || this.completeRun) return;
     if (!enabled) return;
     if ((this.config.tools?.disabledTools ?? []).includes('browser_control')) return;
     // Page views are what the host CAN do; `browserVision: off` is the user
@@ -1526,7 +1528,7 @@ export class Cascade extends EventEmitter {
    */
   enableClarification(): void {
     if (this.unattended) return;
-    if (this.config.autonomy === 'auto') return;
+    if (this.completeRun || this.config.autonomy === 'auto') return;
     if ((this.config.tools?.disabledTools ?? []).includes('ask_user')) return;
     this.toolRegistry.register(new AskUserTool((questions, signal) => this.askUser(questions, signal)));
   }
@@ -2544,12 +2546,18 @@ ${prompt}`
    * ended, and changes nothing about it.
    */
   async run(options: CascadeRunOptions): Promise<CascadeRunResult> {
+    const complete = options.completeAutonomous === true;
+    if (complete && (this.unattended || options.interactiveApprovals === false || this.toolRegistry.getTool('browser_control'))) {
+      throw new Error('Complete Autonomous requires an interactive run without browser control.');
+    }
+    if (this.completeRun || (complete && this.steering)) throw new Error('A task is already running on this Cascade.');
     // From here until the answer is written, the user can say something to the run (steer).
     const steering = new Steering(options.shownPrompt ?? options.routingPrompt ?? options.prompt, (prompt, strong) => this.sortMessage(prompt, strong, options.signal), (update) => this.emit('steer', update));
     this.steering = steering;
     this.router.setSteering(steering);
     const skills = this.skillsFor(options);
     this.router.setSkills(skills);
+    if (complete) this.completeRun = steering;
     try {
       const result = await this.runWithHooks(options);
       steering.close();
@@ -2557,6 +2565,7 @@ ${prompt}`
       return steered.length ? { ...result, steered } : result;
     } finally {
       steering.close();
+      if (this.completeRun === steering) this.completeRun = undefined;
       if (this.steering === steering) this.steering = undefined;
       if (this.router.getSteering() === steering) this.router.setSteering(undefined);
       if (this.router.getSkills() === skills) this.router.setSkills(undefined);
@@ -2628,7 +2637,7 @@ ${prompt}`
   /** Whether the request needs something to be run, where the host has a place for that to offer. */
   private async decideWorkspace(options: CascadeRunOptions, by: AskedBy = { tier: this.router.quickTier() }): Promise<WorkspaceNeed | undefined> {
     const offer = options.workspaceOffer;
-    if (!offer?.kinds.length) return undefined;
+    if (this.completeRun || !offer?.kinds.length) return undefined;
     const limit = AbortSignal.timeout(QUESTION_TIMEOUT_MS);
     try {
       const { rules, what } = workspaceQuestion(offer, options.shownPrompt ?? options.routingPrompt ?? options.prompt, this.saidBefore(options));
@@ -2708,6 +2717,8 @@ ${prompt}`
     // nothing: it names a real run, just not this one.
     this.emit('run:started', { taskId });
     this.decisionLog = [];
+    const complete = this.completeRun;
+    if (complete) this.recordDecision('escalation', '⚠ Complete Autonomous enabled for this run. Permitted commands run without asking.');
     // Sections finished by THIS run. Reset per run so a checkpoint can never
     // restore work from an earlier, unrelated task.
     this.currentRunCompleted = [];
@@ -2755,7 +2766,12 @@ ${prompt}`
     // Create a fresh permission escalator for this task run
     const escalator = new PermissionEscalator(this.config.approvalTimeoutMs ?? 600_000, this.config.autonomy === 'auto', this.config.approvalAdvice === true, options.undoable === true);
     if (options.checkpointed) escalator.setCheckpointCoverage(options.checkpointed);
-    if (this.config.commandSummaries && options.approvalCallback && options.interactiveApprovals !== false && !this.unattended) {
+    if (complete) {
+      escalator.setCompleteAutonomous(
+        (tool, allowed) => this.recordDecision('escalation', `Complete Autonomous ${allowed ? 'allowed' : 'declined'} ${tool}`),
+        () => this.completeRun === complete && !this.unattended && !options.signal?.aborted,
+      );
+    } else if (this.config.commandSummaries && options.approvalCallback && options.interactiveApprovals !== false && !this.unattended) {
       escalator.setCommandReviewer((tool, input, signal) => this.summarizeCommand(tool, input, signal));
     }
 
@@ -2998,9 +3014,10 @@ ${prompt}`
       tier.on('tool:result', (e) => this.emit('tool:result', e));
       // Legacy approval events (for tiers not yet wired to escalator)
       tier.on('tool:approval-request', async (request: ApprovalRequest & { __cascadeResponder?: (decision: { approved: boolean; always?: boolean }) => void }) => {
-        this.emit('tool:approval-request', request);
+        if (!complete) this.emit('tool:approval-request', request);
+        // Only the permission escalator above has the full context for a grant.
         let decision: { approved: boolean; always?: boolean } = { approved: false };
-        if (options.approvalCallback) {
+        if (!complete && options.approvalCallback) {
           const result = await options.approvalCallback(request);
           if (typeof result === 'boolean') {
             decision = { approved: result };

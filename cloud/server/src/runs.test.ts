@@ -24,6 +24,16 @@ class FakeSocket {
 }
 
 describe('buildCloudConfig', () => {
+  it('limits Complete Autonomous to a direct message with no browser', () => {
+    const input = { prompt: 'explain', providers: [{ type: 'openai' }] };
+    const direct = { ...input, completeAutonomous: true };
+    expect(parseChatRunPayload(input).completeAutonomous).toBeUndefined();
+    expect(parseChatRunPayload(direct).completeAutonomous).toBe(true);
+    for (const change of [{ completeAutonomous: 'true' }, { browserMode: true }, { fastAnswer: true }, { waited: 'queued' }, { editOfMessageId: 'edit' }, { regenerateFromUserMessageId: 'retry' }]) {
+      expect(() => parseChatRunPayload({ ...direct, ...change })).toThrow();
+    }
+  });
+
   it('only enables command summaries on a true boolean from the run settings', () => {
     const run = { prompt: 'explain', providers: [{ type: 'openai' }] };
     const enabled = parseChatRunPayload({ ...run, commandSummaries: true });

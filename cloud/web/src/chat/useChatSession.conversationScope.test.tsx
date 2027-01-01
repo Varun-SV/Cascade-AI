@@ -517,6 +517,17 @@ describe('useChatSession — a run that ends by failing', () => {
 // which a reload destroys, so the server replays them to the connection that
 // takes the run over. This side has to be able to receive them.
 describe('useChatSession — a page reloaded into a run already using a browser', () => {
+  it('shows Complete Autonomous only on the chat with a confirmed run after reconnect', () => {
+    const fake = fakeSocket();
+    const view = renderHook(() => useChatSession(fake.socket, [], 'general', undefined, 'here'));
+    const here = { runId: 'one', conversationId: 'here' };
+    const there = { runId: 'two', conversationId: 'there', completeAutonomous: true };
+    act(() => fake.fire('run:resumed', { active: 2, active_runs: [here, there] }));
+    expect(view.result.current.completeActive).toBe(false);
+    act(() => fake.fire('run:resumed', { active: 2, active_runs: [{ ...here, completeAutonomous: true }, there] }));
+    expect(view.result.current.completeActive).toBe(true);
+  });
+
   it('takes the browser panel and its Stop back', () => {
     // A fresh mount: no conversation id, nothing sent from here, and a run
     // already in flight that the server rebound to this connection.

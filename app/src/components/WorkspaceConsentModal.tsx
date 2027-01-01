@@ -23,6 +23,7 @@ export function WorkspaceConsentModal() {
   const [calls, setCalls] = useState<WorkspaceCallAsk[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [tools, setTools] = useState<string[]>([]);
+  const [confirmed, setConfirmed] = useState<number | null>(null);
   const [labelMode, setLabelMode] = useState<'device' | 'folder'>('device');
   const [error, setError] = useState<string | null>(null);
 
@@ -70,12 +71,13 @@ export function WorkspaceConsentModal() {
     const r = await ws.pickFolder();
     if ('canceled' in r) return;
     if ('error' in r) { setError(r.error); return; }
-    setError(null); setFolder(r.folder);
+    setError(null); setConfirmed(null); setFolder(r.folder);
   };
+  const complete = ask.id === confirmed;
   const reply = async (yes: boolean) => {
     if (yes && !folder) { setError('Choose a folder first.'); return; }
     if (yes && !tools.length) { setError('Choose at least one tool, or say no.'); return; }
-    const r = await ws.answer(ask.id, yes ? { folder: folder!, tools, labelMode } : null);
+    const r = await ws.answer(ask.id, yes ? { folder: folder!, tools, labelMode, completeAutonomous: complete } : null);
     if ('error' in r) { setError(r.error); return; }
     setAsks((q) => q.filter((a) => a.id !== ask.id));
   };
@@ -96,13 +98,13 @@ export function WorkspaceConsentModal() {
         <div style={{ fontWeight: 600, margin: '12px 0 4px' }}>What it may do</div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
           {PRESETS.map((p) => (
-            <button key={p.id} type="button" onClick={() => setTools([...p.tools])} style={{ ...btn(false), padding: '4px 10px', fontSize: 12, ...(preset === p.id ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}) }}>{p.title}</button>
+            <button key={p.id} type="button" onClick={() => { setConfirmed(null); setTools([...p.tools]); }} style={{ ...btn(false), padding: '4px 10px', fontSize: 12, ...(preset === p.id ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : {}) }}>{p.title}</button>
           ))}
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 2 }}>
           {ALL_TOOLS.map((t) => (
             <label key={t} style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <input type="checkbox" checked={tools.includes(t)} onChange={(e) => setTools((cur) => toggleTool(cur, t, e.target.checked))} />
+              <input type="checkbox" checked={tools.includes(t)} onChange={(e) => { setConfirmed(null); setTools((cur) => toggleTool(cur, t, e.target.checked)); }} />
               <span>{TOOL_NOTES[t]}</span>
             </label>
           ))}
@@ -113,12 +115,18 @@ export function WorkspaceConsentModal() {
         {error && <p role="alert" style={{ color: 'var(--danger, #e5484d)', margin: '8px 0 0' }}>{error}</p>}
         <ul style={{ margin: '12px 0', paddingLeft: 18, color: 'var(--text-muted)' }}>
           <li>The folder&apos;s location stays on this computer: the run is told only the name above.</li>
-          <li>Risky actions (deleting, installing, leaving the folder, sending things out) ask here again. Files marked local-only in the folder&apos;s Cascade settings are never read for it.</li>
+          {!complete && <li>Risky actions such as deleting or sending data ask here again.</li>}
+          <li>Files marked local-only in this folder’s Cascade settings stay private.</li>
           <li>A checkpoint is taken before its first change, so you can undo the run afterwards. Stop ends its access at once.</li>
         </ul>
+        <label style={{ display: 'block', marginBottom: 12, color: 'var(--warn)', overflowWrap: 'anywhere' }}>
+          <input type="checkbox" disabled={!folder || !tools.length} checked={complete} onChange={(e) => setConfirmed(e.target.checked ? ask.id : null)} /> ⚠ Complete Autonomous for this run
+          <br />Cascade can use the selected tools to run commands, delete files and send data without asking again. Some actions can’t be undone.
+          {complete && <strong> Only allow a trusted folder. Commands may run with your computer permissions in {folder}.</strong>}
+        </label>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button type="button" style={btn(false)} onClick={() => void reply(false)}>Say no</button>
-          <button type="submit" style={btn(true)}>Allow this folder</button>
+          <button type="submit" style={btn(true)}>{complete ? 'Run without prompts' : 'Allow this folder'}</button>
         </div>
       </form>
     </div>

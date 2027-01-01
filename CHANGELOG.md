@@ -5,6 +5,13 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.10.0 - 2027-01-01
+
+### Added
+- **⚠ Complete Autonomous** lets Cascade make decisions and run permitted commands without asking during one task. Enter your task and choose **Options → Complete Autonomous** on desktop or **Tools → Complete Autonomous** on the web. In the CLI or a VS Code terminal, use `/auto complete <task>`. Review the warning and confirm once. Your usual mode resumes afterwards.
+- **Use only in a trusted workspace.** Cascade can delete files and send data. Some actions cannot be undone. On a computer without a working sandbox, commands run with your permissions. Stop, spending limits, disabled tools, privacy rules and available sandbox protections stay in effect.
+- A paired computer requires its own confirmation for that run. The VS Code sidebar stays read-only.
+
 ## 1.9.3 - 2027-01-01
 
 ### Added

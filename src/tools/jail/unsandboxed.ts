@@ -51,7 +51,7 @@ export const COMMANDS_SETTING = 'Settings → Commands';
 
 /** The one-time notice, shown the first time a command runs with no jail. */
 export const UNSANDBOXED_NOTICE =
-  `Commands run without a sandbox on this computer. Cascade removes your API keys from their environment and asks before risky ones. Change this in ${COMMANDS_SETTING}.`;
+  `Commands run without a sandbox on this computer. Cascade removes your API keys from their environment and asks before risky ones. Change this in ${COMMANDS_SETTING}. Complete Autonomous skips prompts.`;
 
 /** `tools.commands`, with anything unknown read as the default. */
 export function commandsMode(value: unknown): CommandsMode {
