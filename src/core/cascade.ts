@@ -26,6 +26,7 @@ import type { EscalationContext,
   TokenUsage,
 } from '../types.js';
 import { CascadeRouter } from './router/index.js';
+import { reviewCommand } from './permissions/command-review.js';
 import { SpendLog } from './router/spending.js';
 import { isPlanBilled } from './router/pricing.js';
 import { budgetNote, directAnswerPrompt, plannedCallUsd, T2_CALLS_PER_SECTION, T3_CALLS_PER_SUBTASK } from './router/run-budget.js';
@@ -387,6 +388,12 @@ export class Cascade extends EventEmitter {
   /** Take a message back before anyone has started on it. False when it is too late for that. */
   unsteer(id: string): boolean {
     return this.steering?.withdraw(id) ?? false;
+  }
+
+  /** Explain a command awaiting a person here or on a paired device. The reviewer has no tools or vote. */
+  async summarizeCommand(tool: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<string | undefined> {
+    if (!this.config.commandSummaries || this.unattended || signal?.aborted) return;
+    return reviewCommand(this.router, tool, input, secretValuesIn(this.config), signal);
   }
 
   /** Whether the strongest model is outside the plan (ChatGPT, Copilot) that the quick one is on. */
@@ -2748,9 +2755,12 @@ ${prompt}`
     // Create a fresh permission escalator for this task run
     const escalator = new PermissionEscalator(this.config.approvalTimeoutMs ?? 600_000, this.config.autonomy === 'auto', this.config.approvalAdvice === true, options.undoable === true);
     if (options.checkpointed) escalator.setCheckpointCoverage(options.checkpointed);
+    if (this.config.commandSummaries && options.approvalCallback && options.interactiveApprovals !== false && !this.unattended) {
+      escalator.setCommandReviewer((tool, input, signal) => this.summarizeCommand(tool, input, signal));
+    }
 
     // Wire escalator's user-required event → approvalCallback or direct event
-    escalator.on('permission:user-required', async (req: PermissionRequest) => {
+    escalator.on('permission:user-required', async (req: PermissionRequest, pending: AbortSignal) => {
       this.emit('permission:user-required', req);
       this.recordDecision('escalation', `"${req.toolName}" by ${req.requestedBy} — ${
         req.askPerson ? 'only you can allow this one'
@@ -2765,7 +2775,8 @@ ${prompt}`
       let always = false;
 
       if (options.approvalCallback) {
-        const result = await options.approvalCallback(enrichedRequest);
+        const result = await options.approvalCallback(enrichedRequest, pending);
+        if (pending.aborted) return;
         if (typeof result === 'boolean') {
           approved = result;
         } else {
@@ -3724,6 +3735,7 @@ export function approvalRequestFor(req: PermissionRequest): ApprovalRequest & { 
         ? `T3 Worker "${req.subtaskContext}" wants to run "${req.toolName}". T2 and T1 could not determine if this is safe.`
         : `T3 Worker "${req.subtaskContext}" wants to run "${req.toolName}".`,
     isDangerous: req.isDangerous,
+    ...(req.commandSummary && !req.localOnly ? { commandSummary: req.commandSummary } : {}),
     ...(req.localOnly ? { localOnly: true } : {}),
     // A local-only call's reason can quote its input ("stops processes: pkill
     // -f 'private-name'"), which hosts withhold off this machine: its kind of

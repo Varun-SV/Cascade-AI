@@ -48,6 +48,9 @@ const table = [
     { name: 'searchService', label: 'Search with', help: 'A service of your own can find more. Its key stays in VS Code and goes along with a message that may search.',
       ...choice(...Object.entries(services).map(([value, { label }]) => [value, label])) },
   ] },
+  { group: 'Advanced', items: [
+    { name: 'commandSummaries', label: 'Explain risky commands', help: 'In new VS Code terminals, Cascade CLI can send shell and Git commands that need approval to your configured model for a short explanation. This may cost extra. CLI settings take priority. Sidebar chat stays read-only.', ...toggle },
+  ] },
 ];
 const items = new Map(table.flatMap(({ items: all }) => all.map(item => [item.name, item])));
 

@@ -1844,6 +1844,41 @@ describe('privacy.paths, enforced when a file is read', () => {
     expect(bad.result.status).not.toBe('COMPLETED');
   });
 
+  it('checks scripts in Electron as Node without opening another desktop window', async () => {
+    const checks: Array<{ executable: string; args: string[]; nodeMode?: string; hidden?: boolean }> = [];
+    const original = Object.getOwnPropertyDescriptor(process.versions, 'electron');
+    const before = process.env.ELECTRON_RUN_AS_NODE;
+    Object.defineProperty(process.versions, 'electron', { configurable: true, value: '45.8.2' });
+    vi.doMock('node:child_process', async (load) => ({
+      ...await load<typeof import('node:child_process')>(),
+      execFile(executable: string, args: string[], opts: import('node:child_process').ExecFileOptions, done: (err: null) => void) {
+        checks.push({ executable, args, nodeMode: opts.env?.ELECTRON_RUN_AS_NODE, hidden: opts.windowsHide });
+        done(null);
+      },
+    }));
+    try {
+      const files = ['my page.js', 'site.ts'];
+      await run({
+        privateModel: true, call: [], assignment: { files },
+        setup: async (root) => {
+          for (const name of files) await fs.promises.writeFile(path.join(root, name), 'const x = 1;');
+        },
+      });
+      expect(checks.some(({ args }) => args[0] === '--check' && args[1].endsWith('my page.js'))).toBe(true);
+      expect(checks.some(({ args }) => args.includes('--noResolve') && args.at(-1)?.endsWith('site.ts'))).toBe(true);
+      for (const check of checks) {
+        expect(check.executable).toBe(process.execPath);
+        expect(check.nodeMode).toBe('1');
+        expect(check.hidden).toBe(true);
+      }
+      expect(process.env.ELECTRON_RUN_AS_NODE).toBe(before);
+    } finally {
+      vi.doUnmock('node:child_process');
+      if (original) Object.defineProperty(process.versions, 'electron', original);
+      else Reflect.deleteProperty(process.versions, 'electron');
+    }
+  });
+
   // tsc followed the artifact's imports into files nobody had asked about —
   // a local-only one, say — and quoted them in the errors the model reads.
   it('checks a TypeScript artifact alone, not the files it imports', async () => {

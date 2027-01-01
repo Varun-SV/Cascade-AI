@@ -60,12 +60,14 @@ export function ToolApprovalPrompt({ approvals, onDecide }: Props) {
           <p className="mb-2 text-xs text-ink-200">{current.description}</p>
         )}
 
-        {/* The arguments, because "approve this tool" without them is not
-            consent — the selector is the difference between clicking Search
-            and clicking Delete. Truncated: a model can pass a very large input
-            and an unbounded dump would push the buttons off screen. */}
+        {current.commandSummary && (
+          <p className="mb-2 break-words text-xs text-ink-100"><strong>AI summary</strong> {current.commandSummary}</p>
+        )}
+
+        {/* A command must be inspectable to the end, even when the reviewer
+            is unavailable. The scroll area keeps the buttons in reach. */}
         <pre className="mb-2.5 max-h-40 overflow-auto rounded-lg border border-elev/10 bg-ink-950/40 p-2 font-mono text-[11px] leading-relaxed text-ink-300 whitespace-pre-wrap">
-          {JSON.stringify(current.input, null, 2).slice(0, 2_000)}
+          {JSON.stringify(current.input, null, 2).slice(0, current.toolName === 'shell' || current.toolName === 'git' ? undefined : 2_000)}
         </pre>
 
         <div className="flex flex-wrap gap-1.5">

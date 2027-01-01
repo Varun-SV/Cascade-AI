@@ -86,6 +86,7 @@ export const CONFIGURATION: DocPage[] = [
         ['`planReview`', '`editable: true`', '`autoReviewer` (a model critiques the plan first), `editable`, `maxRevisionRounds` (5).'],
         ['`approvalTimeoutMs`', '`600000`', 'How long an approval waits before it is refused: 10 minutes.'],
         ['`approvalAdvice`', 'off', 'Ask T2 and T1 for advice on a risky call before it reaches you.'],
+        ['`commandSummaries`', 'off', 'Have a separate model explain shell and Git commands that need your approval. This may send the command to your provider and incur an extra charge. The reviewer cannot approve it.'],
         ['`maxReplanPasses`', '`2`', 'Corrective re-plan passes before returning the best partial result (0 to 10).'],
         ['`reflection`', '`enabled: false`', 'A goal-alignment critique and one revision per worker. Costs a model call each.'],
         ['`reinforcements`', '`enabled: false`', 'Let a worker ask its manager for sibling workers (`maxPerSection`, 4).'],

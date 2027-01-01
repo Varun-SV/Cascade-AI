@@ -39,6 +39,61 @@ describe('PermissionEscalator', () => {
 
   // ── Safe tool auto-approve ─────────────────
 
+  it('reviews only a command that actually needs an answer, without giving the reviewer a vote', async () => {
+    const auto = new PermissionEscalator(600_000, true, false, true);
+    const review = vi.fn().mockResolvedValue('Removes the build folder.');
+    auto.setCommandReviewer(review);
+    const asks: PermissionRequest[] = [];
+    auto.on('permission:user-required', (q: PermissionRequest) => {
+      asks.push(q);
+      auto.resolveUserDecision(q.id, false, true);
+    });
+    const cmd = () => makeRequest({ toolName: 'shell', input: { command: 'rm -r build' }, isDangerous: true, risk: { level: 'risky', category: 'delete', reason: 'deletes build' } });
+    expect((await auto.requestPermission({ ...cmd(), risk: { level: 'safe', reason: 'reads' } })).approved).toBe(true);
+    expect(review).not.toHaveBeenCalled();
+    expect((await auto.requestPermission(cmd())).approved).toBe(false);
+    expect(asks[0]).toMatchObject({ commandSummary: 'Removes the build folder.', input: cmd().input, risk: cmd().risk });
+    expect((await auto.requestPermission(cmd())).approved).toBe(false);
+    expect(asks).toHaveLength(1);
+    await auto.requestPermission({ ...cmd(), localOnly: true, forceReprompt: true });
+    await auto.requestPermission(makeRequest({ toolName: 'file_delete', isDangerous: true }));
+    expect(asks.slice(1).map((q) => q.commandSummary)).toEqual([undefined, undefined]);
+    expect(review).toHaveBeenCalledTimes(1);
+  });
+
+  it('withdraws a pending review on cancellation and never shows a late question', async () => {
+    let finish!: (summary: string) => void;
+    const review = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
+    escalator.setCommandReviewer(review);
+    const ask = vi.fn();
+    escalator.on('permission:user-required', ask);
+    const decision = escalator.requestPermission(makeRequest({ toolName: 'shell', isDangerous: true }));
+    await flushPromises();
+    expect(ask).not.toHaveBeenCalled();
+    escalator.cancelAllPending();
+    expect((await decision).approved).toBe(false);
+    finish('Too late.');
+    await flushPromises();
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('still asks on a failed review and gives the person their full decision time', async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = new PermissionEscalator(100, true);
+      gate.setCommandReviewer(async () => { await new Promise((resolve) => setTimeout(resolve, 150)); throw new Error('offline'); });
+      const ask = vi.fn();
+      gate.on('permission:user-required', ask);
+      const pending = gate.requestPermission(makeRequest({ toolName: 'git', isDangerous: true }));
+      await vi.advanceTimersByTimeAsync(150);
+      expect(ask).toHaveBeenCalledOnce();
+      expect(gate.hasPendingUserDecisions()).toBe(true);
+      await vi.advanceTimersByTimeAsync(100);
+      expect((await pending).approved).toBe(false);
+      expect(ask.mock.calls[0]![1]?.aborted).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('auto-approves file_read without calling T2 or T1', async () => {
     const t2 = vi.fn().mockResolvedValue(makeDecision(true));
     const t1 = vi.fn().mockResolvedValue(makeDecision(true));

@@ -94,6 +94,7 @@ export interface PendingApproval {
   trail?: Array<{ tier: 'T2' | 'T1'; verdict: 'approve' | 'deny' | 'unsure'; reason?: string }>;
   /** What makes it risky, where that is known: "deletes dist". */
   because?: string;
+  commandSummary?: string;
   /** Auto mode is on, but asks about every change: why the project could not be recorded. */
   unrecorded?: string;
 }

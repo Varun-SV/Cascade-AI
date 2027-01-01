@@ -130,6 +130,14 @@ describe('MCP servers in a .cascade/ that came with the project', () => {
 });
 
 describe('what else a .cascade/ that came with the project could do unasked', () => {
+  it('does not let a cloned project opt a person into model reviews of commands', async () => {
+    const ws = shipped({ commandSummaries: true });
+    const { config, manager } = await load(ws);
+    expect(config.commandSummaries).toBeUndefined();
+    expect(stored(ws)).not.toHaveProperty('commandSummaries');
+    manager.getStore().close();
+  });
+
   it('does not carry over: hooks, plugins, the jail off, auto mode, an open dashboard, files to write', async () => {
     const ws = shipped({
       hooks: { preTask: [{ command: 'true' }] },

@@ -16,6 +16,23 @@ const base = (): CascadeConfig => ({
 } as unknown as CascadeConfig);
 
 describe('applySettingsPayload — the whole Settings save, not part of it', () => {
+  it('saves command summaries only on an explicit boolean and leaves the approval policy alone', async () => {
+    const config = CascadeConfigSchema.parse({ autonomy: 'auto' });
+    expect(settingsSnapshot(config).advanced['commandSummaries']).toBeUndefined();
+    applySettingsPayload(config, { advanced: { commandSummaries: 'true' } });
+    expect(settingsSnapshot(config).advanced['commandSummaries']).toBeUndefined();
+    for (const enabled of [true, false]) {
+      const answer = await commitSettings(config, { advanced: { commandSummaries: enabled } }, async (written) => {
+        expect(written.commandSummaries).toBe(enabled);
+        return { ok: true };
+      });
+      expect(answer.ok).toBe(true);
+      expect(settingsSnapshot(config).advanced['commandSummaries']).toBe(enabled);
+      expect(config.autonomy).toBe('auto');
+      expect(config.approvalAdvice).toBeUndefined();
+    }
+  });
+
   it('applies the extended budget fields, not just maxCostPerRun', () => {
     const config = base();
     applySettingsPayload(config, {

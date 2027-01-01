@@ -229,6 +229,7 @@ const ChatRunPayloadSchema = z.object({
   // fastAnswerModel optionally pins the model; otherwise it's auto-selected.
   fastAnswer: z.boolean().optional(),
   fastAnswerModel: optionalNonEmptyString,
+  commandSummaries: z.boolean().optional(),
   // Advanced per-tier generation parameters (developer knobs). maxTokens is a
   // per-tier output ceiling; temperature (0–2) is applied to non-deterministic
   // calls on that tier. Each field optional; omitted → SDK defaults.
@@ -438,6 +439,8 @@ export interface RunControls {
   webSearchConfig?: WebSearchBackend;
   /** Advanced per-tier generation params (developer knobs). */
   tierParams?: { t1?: TierParam; t2?: TierParam; t3?: TierParam };
+  /** Explain a proposed command to the person deciding whether to run it. */
+  commandSummaries?: boolean;
   /** Extended context: compact oversized history/input to fit the model window. */
   extendedContext?: { enabled?: boolean; maxMultiplier?: number };
   /** How much the run's models think. */
@@ -524,9 +527,11 @@ export function parkApproval(
     });
     // A local-only subtask's input may carry what it read, and this goes to
     // a browser, off the machine: the tool is named, its input withheld.
-    const shown = request.localOnly
-      ? { ...request, input: { withheld: '[local-only path — input withheld by privacy policy]' } }
-      : request;
+    const shown = { ...request };
+    if (request.localOnly) {
+      shown.input = { withheld: '[local-only path — input withheld by privacy policy]' };
+      delete shown.commandSummary;
+    }
     opts.emit('permission:user-required', { conversationId: opts.conversationId, ...shown });
   });
 }
@@ -746,6 +751,7 @@ export function buildCloudConfig(
       ...(controls.learnFromOutcomes === false ? { learnFromOutcomes: false } : {}),
     },
     ...(tierLimits && Object.keys(tierLimits).length ? { tierLimits } : {}),
+    ...(controls.commandSummaries === true ? { commandSummaries: true } : {}),
     ...(ec?.enabled ? { extendedContext: { enabled: true, maxMultiplier: ec.maxMultiplier ?? 2 } } : {}),
     ...(controls.thinking && controls.thinking !== 'auto' ? { thinking: controls.thinking } : {}),
     // Cascade Auto already fetches live public benchmark scores (benchmarks.live
@@ -2350,6 +2356,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     webSearchConfig: payload.webSearchConfig,
     tierModels: payload.tierModels,
     tierParams: payload.tierParams,
+    commandSummaries: interactive && !payload.fastAnswer && payload.commandSummaries === true,
     extendedContext: payload.extendedContext,
     thinking: payload.thinking,
     perfStatsPath,
@@ -2397,7 +2404,27 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
     // A sandbox's files are in the user's tab: pictures the run makes are copied there for
     // its code, and view_image asks the tab to show a file there (a PDF page included).
     if (inSandbox) cascade.setRemoteWorkspaceMedia(remoteWorkspaceMedia(ws.remote));
-    ws.remote.onWaiting((call) => socket.emit('workspace:waiting', { conversationId: conversation.id, runId: payload.runId, tool: call.tool, ...(call.worker ? { worker: call.worker } : {}), label: ws.remote.label, device: ws.device }));
+    // A paired machine asks the person itself. Only its waiting notice and
+    // the explanation reach the page. The command and decision stay separate.
+    const review = !inSandbox && config.commandSummaries && ws.remote.onCommandWaiting;
+    ws.remote.onWaiting((call) => {
+      const prompt = review && call.signal;
+      socket.emit('workspace:waiting', {
+        ...where, tool: call.tool, ...(call.worker ? { worker: call.worker } : {}),
+        ...(prompt ? { reviewId: call.id } : {}),
+      });
+      // A file prompt can also be ahead of a command in the queue. Remove
+      // either one as soon as it is answered, not when execution finishes.
+      if (prompt) prompt.addEventListener('abort', () => socket.emit('workspace:review', {
+        conversationId: conversation.id, runId: payload.runId, reviewId: call.id, ended: true,
+      }), { once: true });
+    });
+    if (review) review(({ id, tool, input, signal }) => {
+      const target = { conversationId: conversation.id, runId: payload.runId, reviewId: id };
+      void cascade.summarizeCommand(tool, input, signal).then((commandSummary) => {
+        if (commandSummary && !signal.aborted) socket.emit('workspace:review', { ...target, commandSummary });
+      }).catch(() => { /* A review cannot block the paired device. */ });
+    });
     socket.emit('workspace:attached', { ...where, tools: ws.remote.tools.map((t) => t.name) });
     // Gone mid-run: the calls in flight and every later one fail with that reason, which
     // the model reads, and the web app is told. The run never waits on a connection that is over.
@@ -2853,6 +2880,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   try {
     const running = cascade.run({
       approvalCallback,
+      interactiveApprovals: interactive,
       prompt: runPrompt,
       // Routing must see the user's actual message, not the augmented prompt —
       // otherwise the prepended guidance/memories make even "hi" read Complex.

@@ -573,7 +573,7 @@ export class DashboardServer {
           ...(files.images.length ? { images: files.images } : {}),
           ...checkpoint.options,
           signal: abortController.signal,
-          approvalCallback: this.makeApprovalCallback(sessionId),
+          approvalCallback: this.makeApprovalCallback(sessionId, socketId),
         });
         this.hearOut(sessionId);
         const result = await running;
@@ -1355,9 +1355,21 @@ export class DashboardServer {
    * pending until the client answers, the run ends, or the escalator's own
    * timeout denies it.
    */
-  private makeApprovalCallback(sessionId: string): (request: import('../types.js').ApprovalRequest) => Promise<{ approved: boolean; always: boolean }> {
-    return (request) => new Promise<{ approved: boolean; always: boolean }>((resolve) => {
-      this.pendingApprovals.set(request.id, { resolve, sessionId });
+  private makeApprovalCallback(sessionId: string, socketId?: string) {
+    return (request: import('../types.js').ApprovalRequest, signal?: AbortSignal) => new Promise<{ approved: boolean; always: boolean }>((resolve) => {
+      const finish = (answer: { approved: boolean; always: boolean }) => {
+        signal?.removeEventListener('abort', withdraw);
+        resolve(answer);
+        this.emitToSessionClients(socketId, sessionId, 'permission:closed', { sessionId, requestId: request.id });
+      };
+      const withdraw = () => {
+        if (this.pendingApprovals.get(request.id)?.resolve !== finish) return;
+        this.pendingApprovals.delete(request.id);
+        finish({ approved: false, always: false });
+      };
+      this.pendingApprovals.set(request.id, { resolve: finish, sessionId });
+      if (signal?.aborted) withdraw();
+      else signal?.addEventListener('abort', withdraw, { once: true });
     });
   }
 
@@ -1417,6 +1429,7 @@ export class DashboardServer {
         prompt,
         sessionId,
         identityId: task.identityId,
+        interactiveApprovals: false,
         approvalCallback: async () => ({ approved: true, always: false }),
       });
       this.persistRunEnd(sessionId, title, prompt, result.output, 'COMPLETED', result);

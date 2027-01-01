@@ -79,7 +79,7 @@ async function server(opts: { browserRelay?: boolean } = {}) {
 type World = Awaited<ReturnType<typeof server>>;
 
 /** A folder on "the machine" and the desktop app serving it. */
-async function desktop(w: World, owner: { id: string }, name = 'Work PC') {
+async function desktop(w: World, owner: { id: string }, name = 'Work PC', shell = false) {
   const { device, identity } = w.register(owner.id, name);
   const dir = tmpDir('cascade-ws-folder-');
   fs.writeFileSync(path.join(dir, 'README.md'), 'hello from the machine\n');
@@ -87,7 +87,7 @@ async function desktop(w: World, owner: { id: string }, name = 'Work PC') {
   const client: WorkspaceDeviceClient = connectWorkspaceDevice({
     controlUrl: w.ws + WORKSPACE_CONTROL_PATH, runUrl: w.ws + WORKSPACE_RUN_PATH,
     device: identity, serverId: w.relay.identity.id, serverKey: w.relay.identity.publicKey,
-    askUser: async (run) => { asked.push(run.runId); return { tools: ['file_read', 'file_list', 'file_write', 'file_delete'], label: 'my-project' }; },
+    askUser: async (run) => { asked.push(run.runId); return { tools: ['file_read', 'file_list', 'file_write', 'file_delete', ...(shell ? ['shell' as const] : [])], label: 'my-project' }; },
     open: async (consent) => createWorkspaceExecutor({
       registry: new ToolRegistry({
         shellAllowlist: [], shellBlocklist: [], requireApprovalFor: [], browserEnabled: false, processJail: 'off', enabledTools: [...WORKSPACE_TOOLS],
@@ -345,7 +345,7 @@ describe('a run that asks for a workspace', () => {
 
 describe('a run started with workspaceDeviceId', () => {
   /** Runs a turn against the stub model with this server's relay (or none). */
-  async function runTurn(w: World, userId: string, deviceId: string, opts: { relay?: boolean; stub: StubOpenAIServer; signal?: AbortSignal; socket?: FakeSocket }) {
+  async function runTurn(w: World, userId: string, deviceId: string, opts: { relay?: boolean; stub: StubOpenAIServer; signal?: AbortSignal; socket?: FakeSocket; commandSummaries?: boolean }) {
     const env = loadEnv({
       PORT: '8787', SESSION_SECRET: 'x'.repeat(20), DATA_DIR: w.dir, WEB_ORIGIN: 'http://localhost:5173',
       OAUTH_REDIRECT_BASE_URL: 'http://localhost:8787', MAX_COST_PER_RUN_USD: '1', ...(opts.relay === false ? {} : { WORKSPACE_RELAY: '1' }),
@@ -353,6 +353,7 @@ describe('a run started with workspaceDeviceId', () => {
     const socket = opts.socket ?? new FakeSocket();
     const payload = parseChatRunPayload({
       prompt: 'hello', runId: 'client-run-1', workspaceDeviceId: deviceId,
+      commandSummaries: opts.commandSummaries,
       providers: [{ type: 'openai-compatible', baseUrl: opts.stub.url, apiKey: 'test-key', model: 'stub-model' }],
     });
     return { socket, result: runChatTurn(payload, {
@@ -400,6 +401,61 @@ describe('a run started with workspaceDeviceId', () => {
     await result.catch(() => undefined);
     await vi.waitFor(() => expect(m.client.serving()).toBeNull());
     await vi.waitFor(() => expect(socket.named('workspace:detached')).toHaveLength(1));
+  }, 30_000);
+
+  it.each([true, false])('reviews a paired command only while the machine is waiting, summaries enabled = %s', async (commandSummaries) => {
+    const w = await server();
+    const alice = w.user('alice');
+    const m = await desktop(w, alice, 'Work PC', true);
+    const stub = await startStubOpenAIServer({ delayMs: 3000 });
+    cleanup.push(() => stub.close());
+    const original = Cascade.prototype.addRemoteTools;
+    let tools: Parameters<typeof original>[0] = [];
+    const spy = vi.spyOn(Cascade.prototype, 'addRemoteTools').mockImplementation(function (this: Cascade, t) { tools = t; return original.call(this, t); });
+    cleanup.push(() => spy.mockRestore());
+    const review = vi.spyOn(Cascade.prototype, 'summarizeCommand').mockResolvedValue('Removes a file.');
+    cleanup.push(() => review.mockRestore());
+    const stop = new AbortController();
+    const { socket, result } = await runTurn(w, alice.id, m.device.id, { stub, signal: stop.signal, commandSummaries });
+    try {
+      await vi.waitFor(() => expect(tools.length).toBeGreaterThan(0), { timeout: 10_000 });
+      expect(review).not.toHaveBeenCalled();
+      const input = { command: 'rm README.md' };
+      const pending = tools.find((t) => t.name === 'shell')!.execute(input, { tierId: 't', sessionId: 's', requireApproval: false, signal: stop.signal });
+      pending.catch(() => undefined);
+      await vi.waitFor(() => expect(socket.named('workspace:waiting')).toHaveLength(1), { timeout: 10_000 });
+      if (commandSummaries) {
+        const reviewId = socket.named('workspace:waiting')[0]!.reviewId;
+        expect(reviewId).toBeTruthy();
+        expect(review).toHaveBeenCalledWith('shell', input, expect.any(AbortSignal));
+        expect(socket.named('workspace:review')).toMatchObject([{ reviewId, commandSummary: 'Removes a file.' }]);
+        // Another worker's file prompt also gets an exact lifetime, without
+        // sending its input for review or clearing the first worker's prompt.
+        const other = new AbortController();
+        const file = tools.find((t) => t.name === 'file_delete')!.execute({ path: 'README.md' },
+          { tierId: 'other', sessionId: 's', requireApproval: false, signal: other.signal });
+        file.catch(() => undefined);
+        await vi.waitFor(() => expect(socket.named('workspace:waiting')).toHaveLength(2), { timeout: 10_000 });
+        const fileId = socket.named('workspace:waiting')[1]!.reviewId;
+        expect(fileId).toBeTruthy();
+        expect(fileId).not.toBe(reviewId);
+        expect(review).toHaveBeenCalledTimes(1);
+        other.abort();
+        await file.catch(() => undefined);
+        expect(socket.named('workspace:review')).toMatchObject([
+          { reviewId, commandSummary: 'Removes a file.' }, { reviewId: fileId, ended: true },
+        ]);
+      } else {
+        expect(review).not.toHaveBeenCalled();
+        expect(socket.named('workspace:review')).toHaveLength(0);
+      }
+      expect(JSON.stringify([...socket.named('workspace:waiting'), ...socket.named('workspace:review')])).not.toContain('README');
+    } finally {
+      stop.abort();
+      await result.catch(() => undefined);
+    }
+    if (commandSummaries) expect(socket.named('workspace:review').at(-1)).toMatchObject({ ended: true });
+    expect(fs.existsSync(path.join(m.dir, 'README.md'))).toBe(true);
   }, 30_000);
 
   it('forwards "waiting for approval on the machine" to the web app, with the tool and no input', async () => {

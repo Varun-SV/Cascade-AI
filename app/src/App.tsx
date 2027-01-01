@@ -19,7 +19,7 @@ import {
   useAppDispatch, useAppSelector,
   setConnected, setWorkspacePath, setReconnecting, setBackendError, setMeta, upsertAgent, answerGrew, answerReplaced, runShown, runFinished, runStopped, runUnrecorded,
   setSessions, removeSession, setOnboardingDone, siteChanged,
-  enqueueApproval, clearQuestions, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
+  enqueueApproval, dequeueApproval, clearQuestions, appendAgentStream, mergeAgentThinking, addPeerEdge, expirePeerEdges, runEnded, finalizeLastMessage, saidChanged,
   setPendingPlan, enqueueEscalation, dequeueEscalation, setWhyReport, appendCommsEvent,
   type AgentNode, type RuntimeSession, type PendingPlan, type PendingEscalation, type WhyReport,
 } from './store/index.js';
@@ -606,11 +606,15 @@ export function App() {
 
     // A dangerous tool escalated to the user — show the approval modal. The
     // modal answers with `permission:decision`, resolving the blocked run.
+    socket.on('permission:closed', (data: { requestId?: string }) => {
+      if (data?.requestId) dispatch(dequeueApproval(data.requestId));
+    });
     socket.on('permission:user-required', (data: {
       sessionId?: string; id: string; toolName: string; input?: Record<string, unknown>;
       requestedBy?: string; subtaskContext?: string; sectionContext?: string;
       trail?: Array<{ tier: 'T2' | 'T1'; verdict: 'approve' | 'deny' | 'unsure'; reason?: string }>;
       risk?: { level: string; reason: string }; unrecorded?: string;
+      commandSummary?: string; localOnly?: boolean;
     }) => {
       if (!data?.id || !data?.toolName) return;
       tellIfAway('A run needs your approval to go on.');
@@ -618,6 +622,7 @@ export function App() {
         id: data.id, sessionId: data.sessionId, toolName: data.toolName, input: data.input,
         requestedBy: data.requestedBy, subtaskContext: data.subtaskContext,
         sectionContext: data.sectionContext, trail: data.trail,
+        commandSummary: !data.localOnly && typeof data.commandSummary === 'string' ? data.commandSummary : undefined,
         ...(data.risk?.level === 'risky' ? { because: data.risk.reason } : {}), unrecorded: data.unrecorded,
       }));
     });

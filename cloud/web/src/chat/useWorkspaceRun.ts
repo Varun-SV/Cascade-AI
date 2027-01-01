@@ -158,7 +158,7 @@ export function useWorkspaceRun(
         return next === v[k] ? v : { ...v, [k]: next };
       });
     };
-    const handlers = (['attached', 'waiting', 'detached', 'call', 'result'] as const).map((t) => [`workspace:${t}`, on(t)] as const);
+    const handlers = (['attached', 'waiting', 'review', 'detached', 'call', 'result'] as const).map((t) => [`workspace:${t}`, on(t)] as const);
     const onOffer = (type: 'offer' | 'offer-closed' | 'not-started') => (raw: unknown) => {
       const said = (raw as { conversationId?: unknown } | null)?.conversationId;
       const k = typeof said === 'string' ? said : keyRef.current;

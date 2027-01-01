@@ -59,7 +59,12 @@ export default function WorkspaceRunCard({ view, awaitingConsent, awaitingDevice
           {view.waitingTool !== undefined && (
             <div role="status" className={note}>
               <ShieldQuestion size={14} className="shrink-0 text-warning-500" />
-              <span>Waiting for your approval on {view.device.name} ({view.waitingTool})</span>
+              <div className="min-w-0">
+                <span>Waiting for your approval on {view.device.name} ({view.waitingTool})</span>
+                {view.waiting?.[0]?.commandSummary && (
+                  <p className="mt-1 break-words text-ink-100"><strong>AI summary</strong> {view.waiting[0].commandSummary}</p>
+                )}
+              </div>
             </div>
           )}
           {view.notes.length > 0 && (

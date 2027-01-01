@@ -31,6 +31,59 @@ async function toolWith(opts: RemoteWorkspaceOptions) {
 }
 
 describe('where a remote workspace runs, and whether its calls need approval', () => {
+  it('reviews only the command already sent, once per device prompt, until settled or closed', async () => {
+    const socket = readySocket();
+    let receive!: (raw: unknown) => void;
+    const listen = socket.on.bind(socket);
+    socket.on = (event, fn) => { if (event === 'message') receive = fn; return listen(event, fn); };
+    const sent: string[] = [];
+    socket.send = (raw) => { sent.push(JSON.parse(String(raw)).id); };
+    const ws = await openRemoteWorkspace(socket);
+    const seen: Array<{ id: string; tool: string; input: Record<string, unknown>; signal: AbortSignal }> = [];
+    const notice: unknown[] = [];
+    ws.onWaiting((call) => notice.push(call));
+    ws.onCommandWaiting!((review) => seen.push(review));
+    const input = { command: 'echo original' };
+    const a = ws.request('shell', input);
+    input.command = 'echo edited';
+    const b = ws.request('git', { action: 'push' });
+    const c = ws.request('file_write', { content: 'private' });
+    expect(seen).toHaveLength(0);
+    for (const id of [sent[1], sent[0], sent[0], sent[2]]) {
+      receive(JSON.stringify({ v: 1, t: 'approval', open: true, id, input: { command: 'echo fake' } }));
+    }
+    expect(seen.map(({ id, input }) => [id, input])).toEqual([[sent[1], { action: 'push' }], [sent[0], { command: 'echo original' }]]);
+    expect(JSON.stringify(notice)).not.toMatch(/echo|push|private/);
+    receive(JSON.stringify({ v: 1, t: 'result', id: sent[0], ok: true, output: 'ok' }));
+    await expect(a).resolves.toBe('ok');
+    expect(seen.map((s) => s.signal.aborted)).toEqual([false, true]);
+    ws.close();
+    await Promise.allSettled([b, c]);
+    expect(seen[0]!.signal.aborted).toBe(true);
+  });
+
+  it('keeps legacy waiting notices but skips reviews when the device cannot signal an answer', async () => {
+    const socket = readySocket();
+    let receive!: (raw: unknown) => void;
+    const listen = socket.on.bind(socket);
+    socket.on = (event, fn) => { if (event === 'message') receive = fn; return listen(event, fn); };
+    let frame!: { id: string; watchApproval?: boolean };
+    socket.send = (raw) => { frame = JSON.parse(String(raw)); };
+    const ws = await openRemoteWorkspace(socket);
+    const waiting: unknown[] = [];
+    const reviews: unknown[] = [];
+    ws.onWaiting((call) => waiting.push(call));
+    ws.onCommandWaiting!((review) => reviews.push(review));
+    const result = ws.request('shell', { command: 'git push' });
+    receive(JSON.stringify({ v: 1, t: 'status', id: frame.id, waiting: 'approval' }));
+    receive(JSON.stringify({ v: 1, t: 'result', id: frame.id, ok: true, output: 'ok' }));
+    await expect(result).resolves.toBe('ok');
+    ws.close();
+    expect(waiting).toEqual([{ id: frame.id, tool: 'shell' }]);
+    expect(reviews).toHaveLength(0);
+    expect(frame.watchApproval).toBe(true);
+  });
+
   it.each(['run_code', 'shell'])('asks for script changes only after a %s call, even on a nonzero exit', async (script) => {
     const calls: string[] = [];
     const ws = await openRemoteWorkspace(readySocket((tool) => {

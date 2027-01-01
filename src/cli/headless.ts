@@ -235,6 +235,7 @@ export async function runHeadless(
         workspacePath,
         signal: abort.signal,
         ...(options.identity ? { identityId: options.identity } : {}),
+        interactiveApprovals: false,
         approvalCallback: async () => ({ approved: true, always: true }),
       });
     } catch (e) {

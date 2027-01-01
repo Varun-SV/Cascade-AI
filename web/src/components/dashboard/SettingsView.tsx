@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { Socket } from 'socket.io-client';
 import { useAppDispatch } from '../../store';
 import { clearFrontendGraphs } from '../../store/slices/runtimeSlice';
 
@@ -25,7 +26,7 @@ interface BudgetConfig {
   warnAtPct: number;
 }
 
-type SettingsTab = 'identities' | 'tier-limits' | 'budget' | 'danger';
+type SettingsTab = 'identities' | 'tier-limits' | 'budget' | 'advanced' | 'danger';
 
 // ── Section Tabs ───────────────────────────────
 
@@ -33,12 +34,13 @@ const TABS: { id: SettingsTab; label: string; icon: string }[] = [
   { id: 'identities',  label: 'Identities',  icon: '◎' },
   { id: 'tier-limits', label: 'Tier Limits',  icon: '⊟' },
   { id: 'budget',      label: 'Budget',       icon: '⟁' },
+  { id: 'advanced',    label: 'Advanced',     icon: '⚙' },
   { id: 'danger',      label: 'Danger Zone',  icon: '⚡' },
 ];
 
 // ── Main Component ─────────────────────────────
 
-export function SettingsView({ token }: { token: string }) {
+export function SettingsView({ token, socket }: { token: string; socket: Socket | null }) {
   const dispatch = useAppDispatch();
   const [activeTab, setActiveTab] = useState<SettingsTab>('identities');
 
@@ -69,10 +71,62 @@ export function SettingsView({ token }: { token: string }) {
           {activeTab === 'identities' && <IdentitiesPanel token={token} />}
           {activeTab === 'tier-limits' && <TierLimitsPanel token={token} />}
           {activeTab === 'budget' && <BudgetPanel token={token} />}
+          {activeTab === 'advanced' && <AdvancedPanel socket={socket} />}
           {activeTab === 'danger' && <DangerPanel token={token} dispatch={dispatch} />}
         </div>
       </div>
     </div>
+  );
+}
+
+// Use the same validated settings update and acknowledgement as the desktop.
+function AdvancedPanel({ socket }: { socket: Socket | null }) {
+  type Snapshot = { advanced?: { commandSummaries?: boolean } };
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const offline = () => setEnabled(null);
+    const read = () => socket?.emit('config:get');
+    const show = (data: Snapshot) => setEnabled(data.advanced?.commandSummaries === true);
+    socket?.on('config:current', show);
+    socket?.on('connect', read);
+    socket?.on('disconnect', offline);
+    if (socket?.connected) read();
+    else offline();
+    return () => {
+      socket?.off('config:current', show);
+      socket?.off('connect', read);
+      socket?.off('disconnect', offline);
+    };
+  }, [socket]);
+
+  const change = async (commandSummaries: boolean) => {
+    if (!socket?.connected || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const result: { error?: string; snapshot?: Snapshot } = await socket.timeout(10_000).emitWithAck('config:update', { advanced: { commandSummaries } });
+      if (result.error || result.snapshot?.advanced?.commandSummaries !== commandSummaries) throw new Error();
+      setEnabled(commandSummaries);
+    } catch {
+      setError('Could not confirm the change. Check the setting again.');
+      if (socket.connected) socket.emit('config:get');
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <section>
+      <h2 className="text-lg font-semibold mb-4">Advanced</h2>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={enabled === true} disabled={enabled === null || saving} onChange={(e) => void change(e.target.checked)} aria-describedby="summary-hint" />
+        Command summaries
+      </label>
+      <p id="summary-hint" className="text-xs text-[var(--text-muted)] mt-2">
+        A separate agent explains risky shell and Git commands before you decide. The model provider may receive the command and charge for the extra call.
+      </p>
+      {error && <p role="alert" className="text-sm text-[var(--warning)] mt-2">{error}</p>}
+    </section>
   );
 }
 

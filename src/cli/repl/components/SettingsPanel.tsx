@@ -14,6 +14,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { CascadeConfig, Theme } from '../../../types.js';
 import { SECTIONS, SETTINGS, display, nextValue, parseValue, type SectionId, type SettingItem } from '../../settings/spec.js';
+import type { EndpointInput } from '../../settings/endpoint-provider.js';
 
 interface SettingsPanelProps {
   /**
@@ -33,7 +34,13 @@ interface SettingsPanelProps {
   onClose: () => void;
 }
 
-type Editing = { item: SettingItem; buffer: string; passphrase: boolean } | null;
+type EndpointField = keyof EndpointInput;
+type EndpointDraft = { field: EndpointField; data: Partial<EndpointInput> };
+type Editing = { item: SettingItem; buffer: string; passphrase: boolean; draft?: EndpointDraft } | null;
+
+const labels: Record<EndpointField, string> = {
+  baseUrl: 'Endpoint URL', deploymentName: 'Deployment name', apiVersion: 'API version', apiKey: 'API key',
+};
 
 export function SettingsPanel({ config, theme, initialSection, initialSearch, onChange, onAction, onClose, active = true }: SettingsPanelProps): React.ReactElement {
   const [section, setSection] = useState(Math.max(0, SECTIONS.findIndex((s) => s.id === initialSection)));
@@ -92,6 +99,10 @@ export function SettingsPanel({ config, theme, initialSection, initialSearch, on
 
   const choose = (item: SettingItem): void => {
     switch (item.kind) {
+      case 'endpoint':
+        setStatus(null);
+        setEditing({ item, buffer: '', passphrase: false, draft: { field: 'baseUrl', data: {} } });
+        return;
       case 'toggle': case 'choice':
         void report(onChange(item, nextValue(item, config)));
         return;
@@ -114,6 +125,24 @@ export function SettingsPanel({ config, theme, initialSection, initialSearch, on
       if (key.escape) { setEditing(null); setStatus(null); return; }
       if (key.return) {
         const e = editing;
+        if (e.draft) {
+          const { field, data } = e.draft;
+          const value = e.buffer.trim();
+          const azure = e.item.endpoint === 'azure';
+          if (!value && field !== 'apiVersion' && !(field === 'apiKey' && !azure)) {
+            setStatus({ text: `${labels[field]} is required.`, ok: false });
+            return;
+          }
+          if (field === 'apiKey') {
+            setEditing(null);
+            void report(onChange(e.item, { ...data, apiKey: value }));
+            return;
+          }
+          const next = field === 'baseUrl' && azure ? 'deploymentName' : field === 'deploymentName' ? 'apiVersion' : 'apiKey';
+          setStatus(null);
+          setEditing({ ...e, buffer: '', draft: { field: next, data: { ...data, [field]: value } } });
+          return;
+        }
         setEditing(null);
         if (e.passphrase) void report(onAction(e.item, e.buffer, setProgress));
         else commit(e.item, e.buffer);
@@ -144,6 +173,26 @@ export function SettingsPanel({ config, theme, initialSection, initialSearch, on
     if (key.return || input === ' ') { if (current) choose(current); return; }
     if (/^[1-8]$/.test(input)) { setSection(Number(input) - 1); setRow(0); setStatus(null); }
   }, { isActive: active });
+
+  if (editing?.draft) {
+    const { field } = editing.draft;
+    const azure = editing.item.endpoint === 'azure';
+    const hints: Record<EndpointField, string> = {
+      baseUrl: azure ? 'Enter the resource URL, such as https://example.openai.azure.com' : 'Include the API path, such as http://localhost:8080/v1',
+      deploymentName: 'Use the deployment name shown in Azure.',
+      apiVersion: 'Leave blank to keep the current version or use the default for a new deployment.',
+      apiKey: azure ? 'Enter the key for this Azure resource.' : 'Leave blank to keep the current key or use a new server without a key.',
+    };
+    return (
+      <Box flexDirection="column" borderStyle="round" borderColor={theme.colors.primary} paddingX={1}>
+        <Text bold>{editing.item.label} · {labels[field]}</Text>
+        <Text color={theme.colors.muted}>{hints[field]}</Text>
+        <Text color={theme.colors.accent}>{field === 'apiKey' ? '•'.repeat(editing.buffer.length) : editing.buffer}▌</Text>
+        {status && <Text color={theme.colors.error}>{status.text}</Text>}
+        <Text color={theme.colors.muted}>{active ? `Enter to ${field === 'apiKey' ? 'save' : 'continue'} · Esc to cancel` : 'Paused until you answer the approval question.'}</Text>
+      </Box>
+    );
+  }
 
   const labelWidth = Math.max(28, ...items.map((i) => i.label.length + 2));
   const title = search !== null ? `search: ${search}${editing ? '' : '▌'}` : `‹ ${SECTIONS[section]!.title} ›`;

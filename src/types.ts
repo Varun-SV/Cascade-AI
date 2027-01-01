@@ -1029,6 +1029,8 @@ export interface CascadeConfig {
    * and costs two model calls per request. Default: false.
    */
   approvalAdvice?: boolean;
+  /** A separate, advisory model call for shell and Git commands that need a person's approval. Off by default. */
+  commandSummaries?: boolean;
   /**
    * Pause for user approval of the plan. 'never' (default), 'complex' (Complex
    * runs only; 'always' is an alias), or 'all' (Moderate + Complex).
@@ -1354,6 +1356,8 @@ export interface CascadeEvent<T = unknown> {
 }
 
 export interface ApprovalRequest {
+  /** Plain text for the person deciding, never an approval. */
+  commandSummary?: string;
   id: string;
   tierId: string;
   toolName: string;
@@ -1422,6 +1426,8 @@ export interface ApprovalResponse {
  * by T2, then T1, and finally the user if neither tier can decide.
  */
 export interface PermissionRequest {
+  /** Optional explanation for the approval card, independent of the decision. */
+  commandSummary?: string;
   /** Unique request ID */
   id: string;
   /** T3 worker that requires the permission */
@@ -1577,7 +1583,10 @@ export interface CascadeRunOptions {
   sessionId?: string;
   conversationHistory?: ConversationMessage[];
   streamCallback?: (chunk: StreamChunk) => void;
-  approvalCallback?: (request: ApprovalRequest) => Promise<boolean | { approved: boolean; always: boolean }>;
+  /** The signal lets hosts remove a prompt on timeout, withdrawal or resolution. */
+  approvalCallback?: (request: ApprovalRequest, signal?: AbortSignal) => Promise<boolean | { approved: boolean; always: boolean }>;
+  /** Set false for a callback that answers automatically, so no command review is requested. */
+  interactiveApprovals?: boolean;
   /**
    * The host checkpoints the project around this run, so a change to it can
    * be undone. In auto mode (`autonomy: 'auto'`) a call that only makes such

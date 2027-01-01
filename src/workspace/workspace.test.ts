@@ -72,6 +72,7 @@ function registryFor(dir: string): ToolRegistry {
 
 interface DeviceSetup {
   answer?: WorkspaceConsent | null;
+  registry?: ToolRegistry;
   ask?: (q: WorkspaceQuestion) => Promise<boolean>;
   checkpoints?: WorkspaceCheckpoints;
   privacy?: PrivacyPaths;
@@ -86,7 +87,7 @@ async function machine(w: Awaited<ReturnType<typeof world>>, dir: string, setup:
     device: id, serverId: w.server.id, serverKey: w.server.publicKey,
     askUser: async (run) => { asked.push(run.runId); return setup.answer === undefined ? { tools: ['file_read', 'file_write', 'file_list', 'shell', 'file_delete'], label: 'my-project' } : setup.answer; },
     open: async (consent) => createWorkspaceExecutor({
-      registry: registryFor(dir), tools: consent.tools,
+      registry: setup.registry ?? registryFor(dir), tools: consent.tools,
       ask: async (q) => { questions.push(q); return setup.ask ? setup.ask(q) : false; },
       ...(setup.checkpoints ? { checkpoints: setup.checkpoints } : {}),
       privacy: () => setup.privacy,
@@ -169,6 +170,74 @@ describe('a cloud run working in a folder on the user\'s machine', () => {
     // A read is never asked about.
     await tool('file_list')({ path: '.' });
     expect(m.questions).toHaveLength(2);
+  });
+
+  it('ends a paired review when the person answers, before a slow command finishes, without closing another prompt', async () => {
+    const w = await world();
+    const dir = folder();
+    const registry = registryFor(dir);
+    let finish!: (text: string) => void;
+    const execute = vi.spyOn(registry, 'execute').mockImplementation(() => new Promise<string>((resolve) => { finish = resolve; }));
+    const answers = new Map<string, (ok: boolean) => void>();
+    await machine(w, dir, { registry, ask: (q) => new Promise((resolve) => answers.set(q.tool, resolve)) });
+    const { ws, tool } = await runWorkspace(w);
+    const reviews: AbortSignal[] = [];
+    const prompts = new Map<string, AbortSignal | undefined>();
+    ws.onWaiting((call) => prompts.set(call.tool, call.signal));
+    ws.onCommandWaiting!((review) => reviews.push(review.signal));
+    const a = tool('shell')({ command: 'git push origin main' });
+    const b = tool('file_delete')({ path: 'README.md' }).catch(() => 'declined');
+    try {
+      await vi.waitFor(() => expect(prompts.size).toBe(2));
+      expect(reviews).toHaveLength(1);
+      answers.get('shell')!(true);
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(reviews[0]!.aborted).toBe(true));
+      expect(prompts.get('shell')?.aborted).toBe(true);
+      expect(prompts.get('file_delete')?.aborted).toBe(false);
+      answers.get('file_delete')!(false);
+      expect(await b).toBe('declined');
+      expect(prompts.get('file_delete')?.aborted).toBe(true);
+    } finally {
+      answers.get('shell')?.(false);
+      answers.get('file_delete')?.(false);
+      finish?.('ok');
+      await Promise.allSettled([a, b]);
+    }
+    expect(await a).toBe('ok');
+  });
+
+  it.each([true, false])('does not review an immediately answered command (automatic answer %s)', async (answer) => {
+    const w = await world();
+    const dir = folder();
+    const registry = registryFor(dir);
+    const execute = vi.spyOn(registry, 'execute').mockResolvedValue('ok');
+    await machine(w, dir, { registry, ask: async () => answer });
+    const { ws, tool } = await runWorkspace(w);
+    const waiting = vi.fn();
+    const review = vi.fn();
+    ws.onWaiting(waiting);
+    ws.onCommandWaiting!(review);
+    const result = await tool('shell')({ command: 'git push origin main' }).catch(() => 'declined');
+    expect(result).toBe(answer ? 'ok' : 'declined');
+    expect(execute).toHaveBeenCalledTimes(answer ? 1 : 0);
+    expect(review).not.toHaveBeenCalled();
+    expect(waiting).not.toHaveBeenCalled();
+  });
+
+  it('does not ask when a call is withdrawn while taking its checkpoint', async () => {
+    const dir = folder();
+    const controller = new AbortController();
+    const ask = vi.fn(async () => false);
+    const waiting = vi.fn();
+    const executor = createWorkspaceExecutor({
+      registry: registryFor(dir), tools: ['shell'], ask,
+      checkpoints: { begin: async () => { controller.abort(); return null; }, end: async () => undefined },
+    });
+    const outcome = await executor.run('shell', { command: 'git push origin main' }, { signal: controller.signal, waiting });
+    expect(outcome.ok).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    expect(waiting).not.toHaveBeenCalled();
   });
 
   it('checkpoints the folder before the run\'s first change, once, and closes it when the session ends', async () => {

@@ -259,6 +259,7 @@ async function runForEditor(raw: unknown, deps: EditorDeps, projects: AppWorkspa
       ...(body.cascade?.skills === 'auto' ? { skills: skillOffers([]) } : {}),
       signal,
       // Nothing here needs a yes: what could change something is not there to be called.
+      interactiveApprovals: false,
       approvalCallback: async () => false,
     });
     if (signal.aborted) return;

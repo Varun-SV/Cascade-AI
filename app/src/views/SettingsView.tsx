@@ -37,6 +37,7 @@ const SAVED: ReadonlySet<Tab> = new Set(['keys', 'models', 'budget', 'advanced']
 /** Advanced config knobs surfaced 1:1 from the core schema. */
 interface AdvancedSettings {
   autonomy: 'manual' | 'auto';
+  commandSummaries: boolean | undefined;
   planApproval: 'never' | 'complex' | 'all' | 'always';
   approvalTimeoutMs: number;
   t3Execution: 'auto' | 'parallel' | 'sequential';
@@ -62,6 +63,8 @@ interface AdvancedSettings {
 
 const ADVANCED_DEFAULTS: AdvancedSettings = {
   autonomy: 'manual',
+  // Keep an unset preference unset when saving another setting.
+  commandSummaries: undefined,
   planApproval: 'complex',
   approvalTimeoutMs: 600_000,
   t3Execution: 'auto',
@@ -939,6 +942,13 @@ export function SettingsView({ socket }: Props) {
               </p>
               <AdvGroup title="Commands">
                 <AdvSelect label="Commands" hint={COMMANDS_HINT} value={adv.commands} options={[...COMMANDS_OPTIONS]} labels={COMMANDS_LABELS} onChange={(v) => setAdvField('commands', v as AdvancedSettings['commands'])} />
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', fontSize: 13 }}>
+                  <span style={{ flex: 1 }}>Command summaries</span>
+                  <input type="checkbox" checked={adv.commandSummaries === true} aria-describedby="summary-hint" onChange={(e) => setAdvField('commandSummaries', e.target.checked)} />
+                </label>
+                <p id="summary-hint" style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-muted)', margin: 0 }}>
+                  A separate agent explains risky shell and Git commands before you decide. The model provider may receive the command and charge for the extra call.
+                </p>
               </AdvGroup>
               <AdvGroup title="Autonomy & approvals">
                 <AdvSelect label="Autonomy" hint="auto = hands-off: plan gate and non-dangerous tools auto-approve; dangerous tools still ask" value={adv.autonomy} options={['manual', 'auto']} onChange={(v) => setAdvField('autonomy', v as AdvancedSettings['autonomy'])} />

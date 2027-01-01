@@ -15,6 +15,7 @@ import { COMMANDS_MODES } from '../../tools/jail/unsandboxed.js';
 import { normalizeProxySettings } from '../../utils/proxy.js';
 import { RUN_DEPTHS, depthForTier, parseDepth, tierForDepth } from '../../core/depth.js';
 import { copilotClientId } from '../../auth/copilot/index.js';
+import { setEndpointProvider, type EndpointInput, type EndpointProvider } from './endpoint-provider.js';
 
 export type SectionId = 'models' | 'account' | 'autonomy' | 'context' | 'budget' | 'tools' | 'privacy' | 'appearance';
 
@@ -38,7 +39,8 @@ export interface SettingItem {
   section: SectionId;
   label: string;
   help: string;
-  kind: 'toggle' | 'choice' | 'number' | 'text' | 'secret' | 'action';
+  kind: 'toggle' | 'choice' | 'number' | 'text' | 'secret' | 'action' | 'endpoint';
+  endpoint?: EndpointProvider;
   choices?: readonly string[];
   unit?: string;
   /** At least `min`, at most `max`; `integer` for whole numbers only. Kept to what the config schema accepts. */
@@ -62,6 +64,15 @@ const PROVIDER_KEYS: Array<{ type: ProviderType; label: string }> = [
   { type: 'gemini', label: 'Google Gemini key' },
   { type: 'openrouter', label: 'OpenRouter key' },
 ];
+
+// A key by itself cannot identify these services. Save the fields together.
+function endpointSetting(type: EndpointProvider, label: string, help: string): SettingItem {
+  return {
+    id: type, label, help, section: 'models', kind: 'endpoint', endpoint: type,
+    get: (c) => c.providers.some((p) => p.type === type) ? 'configured' : 'set up',
+    set: (c, v) => setEndpointProvider(c, type, v as EndpointInput),
+  };
+}
 
 /** `obj[path]` for a dotted path. */
 function at(c: unknown, path: string): unknown {
@@ -95,6 +106,14 @@ const field = (path: string, fallback?: unknown) => ({
   set: (c: CascadeConfig, v: unknown) => put(c, path, v),
 });
 
+// A default for this terminal only. Saving an unrelated setting must not
+// copy the extension's preference into the project's CLI configuration.
+const commandSummaries = (config: CascadeConfig): boolean =>
+  config.commandSummaries ?? (process.env['CASCADE_COMMAND_SUMMARIES'] === '1');
+
+export const interactiveConfig = (config: CascadeConfig): CascadeConfig =>
+  ({ ...config, commandSummaries: commandSummaries(config) });
+
 export const SETTINGS: SettingItem[] = [
   // ── Models & keys ──
   { id: 'models', section: 'models', label: 'Models for T1, T2, T3', help: 'Pick the model each tier uses, or leave it on Auto.', kind: 'action', action: 'models' },
@@ -107,6 +126,8 @@ export const SETTINGS: SettingItem[] = [
       else c.providers = c.providers.filter((p) => p.type !== type);
     },
   })),
+  endpointSetting('azure', 'Azure OpenAI', 'Add a deployment or update its key. Enter the resource URL, deployment name, optional API version and key.'),
+  endpointSetting('openai-compatible', 'OpenAI-compatible', 'Set up a custom server or update its key. Include the API path in the base URL, such as http://localhost:8080/v1.'),
   { id: 'openrouter', section: 'models', label: 'OpenRouter: sign in', help: 'Many makers\' models behind one account, some of them free. Opens your browser; there is no key to copy. Over SSH: cascade openrouter signin.', kind: 'action', action: 'openrouter-signin' },
   { id: 'openrouter-status', section: 'models', label: 'OpenRouter: status', help: 'Whether the account is free, and how many free requests are left today.', kind: 'action', action: 'openrouter-status' },
   { id: 'openrouter-signout', section: 'models', label: 'OpenRouter: disconnect', help: 'Removes the key from this computer.', kind: 'action', action: 'openrouter-signout' },
@@ -145,6 +166,8 @@ export const SETTINGS: SettingItem[] = [
   { id: 'approvalTimeout', section: 'autonomy', label: 'Wait for my answer', help: 'How long a question waits for you before Cascade says no and carries on.', kind: 'number', unit: 'min', min: 1, integer: true,
     get: (c) => Math.round((c.approvalTimeoutMs ?? 600_000) / 60_000), set: (c, v) => { c.approvalTimeoutMs = Number(v) * 60_000; } },
   { id: 'approvalAdvice', section: 'autonomy', label: 'Tier advice on risky calls', help: 'Have T2 and T1 add their view to a question before it reaches you (a model call each).', kind: 'toggle', ...field('approvalAdvice', false) },
+  { id: 'commandSummaries', section: 'autonomy', label: 'Command summaries', help: 'A separate model explains shell and Git commands before you decide. Your provider may receive the command and charge for the extra call.', kind: 'toggle',
+    get: commandSummaries, set: (config, value) => { config.commandSummaries = value === true; } },
   { id: 'checkpoints', section: 'autonomy', label: 'Checkpoints and /undo', help: 'Every run is recorded before and after, so /undo can take it back. See what can be undone.', kind: 'action', action: 'checkpoints' },
 
   // ── Context & memory ──
@@ -219,6 +242,7 @@ export function isProxySetting(item: Pick<SettingItem, 'id'>): boolean {
 /** The setting a name means: its id, or one label that contains it. */
 export function findSetting(name: string): SettingItem | undefined {
   const q = name.toLowerCase();
+  if (q === 'key.azure' || q === 'key.openai-compatible') return findSetting(q.slice(4));
   const word = new RegExp(`\\b${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
   return SETTINGS.find((s) => s.id.toLowerCase() === q)
     ?? SETTINGS.find((s) => s.label.toLowerCase() === q)
@@ -245,7 +269,8 @@ export function redactSecrets(line: string): string {
   const masked = (words: string) => words.replace(/\S+/g, (w) => (LOOKS_LIKE_KEY.test(w) ? '••••' : userinfo(w)));
   if (LOOKS_LIKE_KEY.test(name!)) return `${head}•••• ${rest ? masked(rest).trim() : ''}`.trim();
   if (!rest?.trim()) return line.trim();
-  return findSetting(name!)?.kind === 'secret' ? `${head}${name} ••••` : `${head}${name} ${masked(rest).trim()}`;
+  const kind = findSetting(name!)?.kind;
+  return kind === 'secret' || kind === 'endpoint' ? `${head}${name} ••••` : `${head}${name} ${masked(rest).trim()}`;
 }
 
 /** How a setting's value is shown. A secret shows only that it is set, and its last four characters. */
@@ -307,6 +332,7 @@ export function nextValue(item: SettingItem, config: CascadeConfig): unknown {
 
 /** What to say once a setting has changed. */
 export function changedText(item: SettingItem, config: CascadeConfig): string {
+  if (item.kind === 'endpoint') return `${item.label} saved.`;
   const shown = display(item, config);
   const when = item.applies === 'restart' ? ' Takes effect the next time you start Cascade.' : '';
   return `${item.label}: ${shown}.${when}`;
@@ -318,13 +344,19 @@ export function changedText(item: SettingItem, config: CascadeConfig): string {
  * the schema refuses must never reach the file, where it would stop the
  * next start.
  */
-export function tryChange(config: CascadeConfig, item: SettingItem, value: unknown): { ok: true } | { ok: false; error: string } {
+export function tryChange(config: CascadeConfig, item: SettingItem, value: unknown): { ok: true; endpointConfig?: CascadeConfig } | { ok: false; error: string } {
   const candidate = structuredClone(config);
-  item.set?.(candidate, value);
+  try {
+    item.set?.(candidate, value);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Check the provider settings.' };
+  }
   try {
     validateConfig(candidate);
+    if (item.kind === 'endpoint') return { ok: true, endpointConfig: candidate };
     return { ok: true };
   } catch (err) {
+    if (item.kind === 'endpoint') return { ok: false, error: 'Check the provider fields and try again.' };
     const issue = (err as { issues?: Array<{ message?: string }> }).issues?.[0]?.message;
     return { ok: false, error: `${item.label} can't be ${display(item, candidate)}: ${issue ?? (err instanceof Error ? err.message.split('\n')[0] : String(err))}` };
   }

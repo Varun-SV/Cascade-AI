@@ -10,6 +10,13 @@ const req = (toolName: string, input: Record<string, unknown>): ApprovalRequest 
 });
 
 describe('the approval card says who, what, why, and what /undo can do', () => {
+  it('adds a model explanation without replacing the command or its risk', () => {
+    const request = req('shell', { command: 'rm -r build/' });
+    const commandSummary = 'Removes the build folder and everything in it.';
+    expect(summarizeApproval({ ...request, commandSummary })).toEqual({ ...summarizeApproval(request), commandSummary });
+    expect(summarizeApproval({ ...request, commandSummary, localOnly: true }).commandSummary).toBeUndefined();
+  });
+
   it('a delete: can be put back', () => {
     const s = summarizeApproval(req('shell', { command: 'rm -r build/' }));
     expect(s.who).toBe('T3 · CLI & verification');

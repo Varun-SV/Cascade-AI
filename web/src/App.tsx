@@ -10,8 +10,9 @@ import {
 } from './store/slices/runtimeSlice';
 import {
   useWebSocket,
+  type PendingPermission,
 } from './hooks/useWebSocket';
-import type { PermissionDecisionPayload, PermissionRequest, RuntimeNode, RuntimeSnapshotPayload } from './types/protocol';
+import type { PermissionDecisionPayload, RuntimeNode, RuntimeSnapshotPayload } from './types/protocol';
 import { LoginView } from './components/auth/LoginView';
 import { NavRail, type NavTab } from './components/layout/NavRail';
 import { TopBar } from './components/layout/TopBar';
@@ -120,7 +121,8 @@ function Dashboard({
   }, []);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [nodeStreams, setNodeStreams] = useState<Record<string, string>>({});
-  const [pendingEscalation, setPendingEscalation] = useState<PermissionRequest | null>(null);
+  const [pending, setPending] = useState<PendingPermission[]>([]);
+  const pendingEscalation = pending[0];
   const [costUsd, setCostUsd] = useState(0);
   const [totalTokens, setTotalTokens] = useState(0);
   const [activePeerEdges, setActivePeerEdges] = useState<Array<{ from: string; to: string; syncType: string; id: string }>>([]);
@@ -129,10 +131,6 @@ function Dashboard({
   const activeSession = useAppSelector(selectActiveSession);
   const isConnected   = useAppSelector(selectIsConnected);
   const peerMessages  = useAppSelector(selectPeerMessages);
-
-  // Guard: never overwrite an unresolved escalation
-  const pendingRef = useRef(pendingEscalation);
-  pendingRef.current = pendingEscalation;
 
   // ── Refresh runtime snapshot ─────────────────
   const refreshRuntime = useCallback(async (scope: 'workspace' | 'global' = 'workspace') => {
@@ -169,7 +167,11 @@ function Dashboard({
       if (typeof d.totalTokens  === 'number') setTotalTokens(d.totalTokens);
     },
     onEscalation: (req) => {
-      if (!pendingRef.current) setPendingEscalation(req);
+      // Several workers can ask before the first question is even rendered.
+      setPending((queue) => queue.some((item) => item.id === req.id) ? queue : [...queue, req]);
+    },
+    onEscalationClosed: ({ requestId, sessionId }) => {
+      setPending((queue) => queue.filter((item) => item.id !== requestId || item.sessionId !== sessionId));
     },
   });
 
@@ -221,14 +223,14 @@ function Dashboard({
 
   // ── Escalation handler ────────────────────────
   const handleEscalationDecide = useCallback((approved: boolean, always: boolean) => {
-      if (!pendingEscalation || !socket) return;
+    if (!pendingEscalation || !socket) return;
     socket.emit('permission:decision', {
       requestId: pendingEscalation.id,
       approved,
       always,
       decidedBy: 'USER',
     } satisfies PermissionDecisionPayload);
-    setPendingEscalation(null);
+    setPending((queue) => queue.filter((item) => item !== pendingEscalation));
   }, [pendingEscalation, socket]);
 
   const showInspector = selectedNodeId !== null;
@@ -253,7 +255,7 @@ function Dashboard({
             )}
             {activeTab === 'sessions' && <SessionList />}
             {activeTab === 'logs'     && <LogViewer />}
-            {activeTab === 'settings' && <SettingsView token={token} />}
+            {activeTab === 'settings' && <SettingsView token={token} socket={socket} />}
           </main>
 
           {activeTab === 'topology' && showInspector && (
@@ -268,7 +270,7 @@ function Dashboard({
       </div>
 
       {pendingEscalation && (
-        <EscalationCard request={pendingEscalation} onDecide={handleEscalationDecide} />
+        <EscalationCard key={pendingEscalation.id} request={pendingEscalation} onDecide={handleEscalationDecide} />
       )}
     </div>
   );

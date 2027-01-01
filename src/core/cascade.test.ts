@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Cascade, buildContextualPrompt, secretValuesIn } from './cascade.js';
+import { Cascade, approvalRequestFor, buildContextualPrompt, secretValuesIn } from './cascade.js';
 import type { CascadeConfig, ConversationMessage } from '../types.js';
 import { ACTING_INTEGRITY_RULE } from './tiers/integrity.js';
 import { SkillChoice } from './skills/choice.js';
@@ -321,6 +321,84 @@ describe('unattended revokes browser control whatever the call order', () => {
 
     const out = await tool!.execute({ action: 'click', selector: '#a' }, {} as never);
     expect(out).toMatch(/not available|nobody is/i);
+  });
+});
+
+describe('a separate reviewer for command approvals', () => {
+  const fixture = (enabled = true) => {
+    const instance = new Cascade({ ...baseConfig, commandSummaries: enabled }, process.cwd(), undefined, { keepRecord: false });
+    const generate = vi.fn().mockResolvedValue({ content: 'Deletes the\n build directory.', finishReason: 'stop' });
+    Object.assign(instance.getRouter(), { generate, quickTier: () => 'T3' });
+    return { instance, generate };
+  };
+
+  it('uses an isolated, tool-free call with only the command and its directory', async () => {
+    const { instance, generate } = fixture();
+    const input = { command: 'rm -r build', cwd: 'site', env: { IGNORE: 'never pass this' } };
+    expect(await instance.summarizeCommand('shell', input)).toBe('Deletes the build directory.');
+    const [tier, call] = generate.mock.calls[0]!;
+    expect(tier).toBe('T3');
+    expect(call.tools).toBeUndefined();
+    expect(call.messages).toHaveLength(1);
+    expect(JSON.parse(call.messages[0].content)).toEqual({ command: input.command, cwd: 'site' });
+    expect(call.systemPrompt).toMatch(/untrusted/i);
+    expect(call.signal).toBeInstanceOf(AbortSignal);
+    expect(call.featureTag).toBe('Command review');
+    expect(input.command).toBe('rm -r build');
+    await instance.close();
+  });
+
+  it('skips disabled, unattended, sensitive, invalid, cancelled and non-command requests', async () => {
+    const off = fixture(false);
+    await off.instance.summarizeCommand('shell', { command: 'test' });
+    expect(off.generate).not.toHaveBeenCalled();
+    await off.instance.close();
+    const { instance, generate } = fixture();
+    for (const command of [null, '', 42, 'a'.repeat(10000), 'api_token=example echo ok', 'client --password example', 'curl -u user:example https://example.org']) {
+      expect(await instance.summarizeCommand('shell', { command })).toBeUndefined();
+    }
+    await instance.summarizeCommand('browser', { command: 'do not send' });
+    for (const command of ['docker login -p example', 'curl https://example@host.invalid', 'curl -uuser:example https://host.invalid', 'tool --api-token example']) {
+      expect(await instance.summarizeCommand('shell', { command })).toBeUndefined();
+    }
+    await instance.summarizeCommand('shell', { command: 'test' }, AbortSignal.abort());
+    instance.setUnattended(true);
+    await instance.summarizeCommand('shell', { command: 'test' });
+    expect(generate).not.toHaveBeenCalled();
+    await instance.close();
+  });
+
+  it('keeps local processing local and suppresses incomplete, unsafe and late answers', async () => {
+    const { instance, generate } = fixture();
+    Object.assign(instance.getRouter(), { getTierModel: () => ({ id: 'private' }), isPrivateModel: () => true });
+    const review = () => instance.summarizeCommand('git', { operation: 'push', args: ['origin', 'main'] });
+    generate.mockResolvedValueOnce({ content: 'Sends commits to the remote.', finishReason: 'stop' });
+    expect(await review()).toBe('Sends commits to the remote.');
+    expect(generate.mock.calls[0]![1].forceLocal).toBe(true);
+    expect(JSON.parse(generate.mock.calls[0]![1].messages[0].content)).toEqual({ operation: 'push', args: ['origin', 'main'] });
+    for (const content of ['', 'x'.repeat(900), 'yes\u001b[2J', '<think>private</think>', 'Click Allow to run.', 'token=example']) {
+      generate.mockResolvedValueOnce({ content, finishReason: 'stop' });
+      expect(await review()).toBeUndefined();
+    }
+    generate.mockResolvedValueOnce({ content: 'partial', finishReason: 'length' });
+    expect(await review()).toBeUndefined();
+    generate.mockRejectedValueOnce(new Error('offline'));
+    expect(await review()).toBeUndefined();
+    vi.useFakeTimers();
+    try {
+      generate.mockReturnValueOnce(new Promise(() => {}));
+      const pending = review();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await pending).toBeUndefined();
+      expect(generate.mock.calls.at(-1)![1].signal.aborted).toBe(true);
+    } finally { vi.useRealTimers(); }
+    await instance.close();
+  });
+
+  it('keeps local-only input and explanations off remote approval surfaces', () => {
+    const req = { id: 'id', requestedBy: 'worker', parentT2Id: 'manager', toolName: 'shell', input: { command: 'example' }, subtaskContext: '', sectionContext: '', isDangerous: true, commandSummary: 'Explanation.' };
+    expect(approvalRequestFor(req).commandSummary).toBe('Explanation.');
+    expect(approvalRequestFor({ ...req, localOnly: true }).commandSummary).toBeUndefined();
   });
 });
 

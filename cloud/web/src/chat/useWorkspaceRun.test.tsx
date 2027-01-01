@@ -23,6 +23,29 @@ beforeEach(() => {
 });
 
 describe('useWorkspaceRun', () => {
+  it('shows a command review only on the matching wait, even on the same worker', async () => {
+    const fake = fakeSocket();
+    const { result } = renderHook(() => useWorkspaceRun(fake.socket, true, 'c1', true));
+    await waitFor(() => expect(result.current.devicesKnown).toBe(true));
+    const call = { conversationId: 'c1', runId: 'r1', tool: 'shell', worker: 'T3-1' };
+    act(() => {
+      fake.fire('workspace:attached', { ...call, label: 'project', device: { id: 'd1', name: 'Work PC' } });
+      fake.fire('workspace:waiting', { ...call, reviewId: 'old' });
+      fake.fire('workspace:review', { ...call, reviewId: 'old', ended: true });
+      fake.fire('workspace:waiting', { ...call, reviewId: 'new' });
+      fake.fire('workspace:review', { ...call, reviewId: 'old', commandSummary: 'Stale reply.' });
+      fake.fire('workspace:review', { ...call, reviewId: 'new', runId: 'other', commandSummary: 'Unrelated reply.' });
+    });
+    expect(result.current.view?.waiting).toEqual([{ tool: 'shell', worker: 'T3-1', reviewId: 'new' }]);
+    act(() => {
+      fake.fire('workspace:review', { ...call, reviewId: 'new', commandSummary: 'Removes files.' });
+      fake.fire('workspace:result', { ...call, id: 'old-result', ok: true });
+    });
+    expect(result.current.view?.waiting?.[0]?.commandSummary).toBe('Removes files.');
+    act(() => fake.fire('workspace:review', { ...call, reviewId: 'new', ended: true }));
+    expect(result.current.view?.waitingTool).toBeUndefined();
+  });
+
   it('does nothing, and asks for nothing, when the server has no workspace relay', () => {
     const fake = fakeSocket();
     const { result } = renderHook(() => useWorkspaceRun(fake.socket, false, 'c1', false));

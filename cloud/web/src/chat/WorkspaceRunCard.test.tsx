@@ -15,6 +15,15 @@ function viewOf(...events: WorkspaceEvent[]): WorkspaceRunView {
 const attached: WorkspaceEvent = { type: 'attached', runId: 'r1', label: 'my-project', device: { id: 'd1', name: 'Work PC' } };
 
 describe('WorkspaceRunCard', () => {
+  it('keeps the decision on the paired computer alongside a web summary', () => {
+    const view = viewOf(attached, { type: 'waiting', runId: 'r1', tool: 'git', reviewId: 'one' },
+      { type: 'review', runId: 'r1', reviewId: 'one', commandSummary: 'Sends local commits to the remote.' });
+    render(<WorkspaceRunCard view={view} awaitingConsent={false} awaitingDeviceName="x" />);
+    expect(screen.getByText('Waiting for your approval on Work PC (git)')).toBeInTheDocument();
+    expect(screen.getByText(/Sends local commits/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /allow/i })).toBeNull();
+  });
+
   it('shows nothing for a cloud run', () => {
     const { container } = render(<WorkspaceRunCard view={undefined} awaitingConsent={false} awaitingDeviceName="x" />);
     expect(container).toBeEmptyDOMElement();

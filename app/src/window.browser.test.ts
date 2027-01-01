@@ -150,6 +150,42 @@ describe('the desktop window', () => {
     expect(await w.getByRole('list', { name: 'Up next' }).count()).toBe(0);
   }, 30_000);
 
+  it('removes withdrawn command summaries and keeps the next decision with its command', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Run the build');
+    const run = backend.run('fix');
+    run.asks('npm install', { commandSummary: 'Installs packages.' });
+    run.asks('npm run build', { commandSummary: 'Runs the build script.' });
+    const question = w.getByRole('alertdialog', { name: 'Allow shell?' });
+    await question.getByText('npm install', { exact: true }).waitFor();
+    run.withdraw('npm install');
+    await question.getByText('npm run build', { exact: true }).waitFor();
+    expect(await question.innerText()).not.toContain('Installs packages.');
+    expect(await question.innerText()).toContain('Runs the build script.');
+    await question.getByRole('button', { name: 'Deny' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision')).toEqual([{ requestId: 'ask npm run build', approved: false, always: false }]);
+  }, 30_000);
+
+  it('shows command summaries as text beside the exact command while waiting for a decision', async () => {
+    const w = await open();
+    await openChat(w);
+    await send(w, 'Clean the build');
+    const run = backend.run('fix');
+    const commandSummary = 'Removes the build folder and its contents, including <b>all</b> local changes.';
+    run.asks('rm -r build', { commandSummary, risk: { level: 'risky', reason: 'deletes build' } });
+    const question = w.getByRole('alertdialog', { name: 'Allow shell?' });
+    await question.getByText('rm -r build', { exact: true }).waitFor();
+    expect(await question.innerText()).toContain(commandSummary);
+    expect(await question.innerText()).toContain('deletes build');
+    expect(backend.wasTold('permission:decision')).toEqual([]);
+    await question.getByRole('button', { name: 'Deny' }).click();
+    await expect.poll(() => backend.wasTold('permission:decision')).toEqual([{ requestId: 'ask rm -r build', approved: false, always: false }]);
+    run.asks('npm install', { commandSummary, localOnly: true });
+    await question.getByText('npm install', { exact: true }).waitFor();
+    expect(await question.innerText()).not.toContain(commandSummary);
+  }, 30_000);
+
   it('asks in the chat whether a tool may be used, and no key typed below answers it', async () => {
     const w = await open();
     await openChat(w);
@@ -1251,6 +1287,36 @@ describe('the desktop window', () => {
       await search.fill('Your account');
       await search.press('Enter');
       await settings.getByRole('heading', { name: 'Account' }).waitFor();
+    }
+  }, 30_000);
+
+  it('saves and reloads the opt-in command summaries toggle in Advanced settings', async () => {
+    const w = await open();
+    await w.evaluate(() => {
+      let advanced = {};
+      const api = window.cascade!;
+      const read = api.getSettings;
+      api.getSettings = async () => ({ ...await read(), advanced });
+      api.updateSettings = async (what) => {
+        if (what.advanced) advanced = what.advanced;
+        return { ok: true, advanced };
+      };
+    });
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    const toggle = settings.getByRole('checkbox', { name: 'Command summaries' });
+    const show = async () => {
+      await w.getByRole('button', { name: 'Settings', exact: true }).click();
+      await settings.getByRole('navigation').getByRole('button', { name: 'Advanced', exact: true }).click();
+    };
+    await show();
+    expect(await toggle.isChecked()).toBe(false);
+    for (const enabled of [true, false]) {
+      await toggle.setChecked(enabled);
+      await settings.getByRole('button', { name: 'Save' }).click();
+      await expect.poll(() => w.evaluate(async () => (await window.cascade!.getSettings()).advanced?.commandSummaries)).toBe(enabled);
+      await w.keyboard.press('Escape');
+      await show();
+      await expect.poll(() => toggle.isChecked()).toBe(enabled);
     }
   }, 30_000);
 
