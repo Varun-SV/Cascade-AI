@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startPreview, type Preview, type PreviewOptions } from './serve.js';
 
@@ -31,6 +31,24 @@ afterEach(async () => { await preview?.close(); preview = undefined; for (const 
 const write = (name: string, text: string) => writeFileSync(join(root, name), text);
 const start = async (more: Partial<PreviewOptions> = {}) => { preview = await startPreview({ root, script: async () => code, ...more }); return preview; };
 const picture = (bytes: Buffer) => [bytes[0], bytes[1]];
+
+// Allow rebuilds the preview. Looking up the heading inside the outgoing
+// frame can race its removal. Both the swap and the visible heading must
+// finish within the same six seconds, with the original page still open.
+async function allowMenuScript(page: Page) {
+  const selector = 'iframe[title^="Preview of"]';
+  const allow = page.getByRole('button', { name: 'Allow' });
+  await allow.waitFor();
+  const previous = await page.locator(selector).elementHandle();
+  await allow.click();
+  const deadline = performance.now() + 6000;
+  await page.waitForFunction(frame => !frame.isConnected, previous, { timeout: 6000 });
+  const site = page.frameLocator(selector).frameLocator('iframe');
+  const remaining = Math.floor(deadline - performance.now());
+  expect(remaining).toBeGreaterThan(0);
+  await site.getByRole('heading', { name: 'Bakery' }).waitFor({ timeout: remaining });
+  return site;
+}
 
 describe('the preview of the terminal', () => {
   it('shows the site, follows its files, and gives a part or an error of it to the terminal', async () => {
@@ -151,9 +169,7 @@ describe('the preview of the terminal', () => {
       return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'text/javascript', body: "document.querySelector('h1').textContent = 'Bakery'" });
     });
     await page.goto(url);
-    const site = page.frameLocator('iframe[title^="Preview of"]').frameLocator('iframe');
-    await page.getByRole('button', { name: 'Allow' }).click();
-    await site.getByRole('heading', { name: 'Bakery' }).waitFor({ timeout: 6000 });
+    const site = await allowMenuScript(page);
     await site.getByRole('button', { name: 'Choose pie' }).click();
     await site.getByRole('button', { name: 'Saved' }).waitFor();
     const shown = await reader('index.html', {});
@@ -186,9 +202,7 @@ describe('the preview of the terminal', () => {
       return route.fulfill({ contentType: 'text/javascript', body: "document.querySelector('h1').textContent = 'Bakery'" });
     });
     await page.goto(url);
-    await page.getByRole('button', { name: 'Allow' }).click();
-    const site = page.frameLocator('iframe[title^="Preview of"]').frameLocator('iframe');
-    await site.getByRole('heading', { name: 'Bakery' }).waitFor({ timeout: 6000 });
+    await allowMenuScript(page);
     expect(requests).toBe(1);
     const offline = await reader('index.html', { isOffline: () => true });
     let local = false;
