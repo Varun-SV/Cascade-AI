@@ -8,7 +8,7 @@
 // mechanism: picking GitHub fills in its hosted MCP endpoint and asks for a
 // token; the generic path lets a user point at any remote MCP server.
 
-import { ATLASSIAN_V2, READ_CONNECTIONS } from '#cascade-ai';
+import { ATLASSIAN_V2, APP_CONNECTIONS } from '#cascade-ai';
 
 /** A connector preset shown in the UI. Maps an app onto a remote MCP server. */
 export interface ConnectorCatalogEntry {
@@ -49,7 +49,7 @@ export interface ConnectorCatalogEntry {
 // Slack/Google have no universal hosted MCP server yet, so they stay "bring your
 // MCP URL" — the friction there is an ecosystem gap, not ours.
 export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
-  ...READ_CONNECTIONS.map(({ id, name, url, description, docsUrl }) => ({
+  ...APP_CONNECTIONS.map(({ id, name, url, description, docsUrl }) => ({
     id, name: name + ' · read only', url, description, docsUrl,
     authHeader: 'Authorization', authPrefix: 'Bearer ', tokenLabel: 'Sign in', requiresUrl: false, oauth: true, readOnly: true,
   })),

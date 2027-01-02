@@ -913,7 +913,10 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
             : await huggingFaceAction(item.action.slice('huggingface-'.length), progress);
           if (item.action !== 'huggingface-status') await reloadConfig();
           return result;
-        } catch { return 'Connection failed. Check app permissions and try again.'; }
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith('Provider registration needed')) return 'Provider registration needed. See docs/work-connections.md.';
+          return 'Connection failed. Check app permissions and try again.';
+        }
       }
       case 'chatgpt-signin': {
         const text = await signInChatGpt(progress);

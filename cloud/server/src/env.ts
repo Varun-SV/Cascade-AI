@@ -38,6 +38,22 @@ const EnvSchema = z.object({
   // OAuth App is the only way to make it one-click. Unset → token-paste fallback.
   CONNECT_GITHUB_CLIENT_ID: z.string().optional(),
   CONNECT_GITHUB_CLIENT_SECRET: z.string().optional(),
+  // Separate from Cascade login and the user's existing provider keys.
+  CONNECT_GOOGLE_CLIENT_ID: z.string().optional(),
+  CONNECT_GOOGLE_CLIENT_SECRET: z.string().optional(),
+  CONNECT_GOOGLE_PICKER_KEY: z.string().optional(),
+  CONNECT_GOOGLE_PROJECT_NUMBER: z.string().optional(),
+  CONNECT_MICROSOFT_CLIENT_ID: z.string().optional(),
+  CONNECT_MICROSOFT_CLIENT_SECRET: z.string().optional(),
+  CONNECT_MICROSOFT_TENANT: z.string().optional(),
+  CONNECT_GEMINI_CLIENT_ID: z.string().optional(),
+  CONNECT_GEMINI_CLIENT_SECRET: z.string().optional(),
+  CONNECT_GEMINI_PROJECT_ID: z.string().optional(),
+  CONNECT_AZURE_OPENAI_CLIENT_ID: z.string().optional(),
+  CONNECT_AZURE_OPENAI_CLIENT_SECRET: z.string().optional(),
+  CONNECT_AZURE_OPENAI_TENANT: z.string().optional(),
+  CONNECT_AZURE_OPENAI_RESOURCE: z.string().optional(),
+  CONNECT_AZURE_OPENAI_DEPLOYMENT: z.string().optional(),
   // Read-only token for the desktop-download resolver's release lookup
   // (downloads.ts). Needs NO scopes — it reads a public release — and exists
   // only to move that call off the unauthenticated 60-per-hour-per-IP limit,

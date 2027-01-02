@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { type ModelCheck, startModelCheck } from '../lib/api.js';
 import { type HuggingFace, fetchHuggingFaceModels } from '../lib/huggingface.js';
 import type { Copilot } from '../lib/copilot.js';
 import CopilotSection from './CopilotSection.js';
@@ -46,16 +47,37 @@ function HuggingFaceCard({ hf }: { hf: HuggingFace }) {
   </section>;
 }
 
-export default function ModelConnections({ accounts, query }: { accounts: ModelAccounts; query: string }) {
+function CheckAccess({ service }: { service: ModelCheck }) {
+  const [status, setStatus] = useState('');
+  async function start() {
+    setStatus('Opening sign-in…');
+    try { window.location.assign((await startModelCheck(service.id)).authorizeUrl); }
+    catch { setStatus('Could not start sign-in. Check provider registration or try again.'); }
+  }
+  return <section className={card}>
+    <h3 className="text-sm font-medium text-ink-100">{service.name} · sign-in pilot</h3>
+    <p>{service.description} This check lists models only. No generation or credentials saved.</p>
+    {service.enabled
+      ? <button type="button" className={action} disabled={status === 'Opening sign-in…'} onClick={() => void start()}>Check {service.name} access</button>
+      : <p>Provider registration needed on this server.</p>}
+    {status && <p role="status">{status}</p>}
+  </section>;
+}
+
+export default function ModelConnections({ accounts, query, checks = [] }: {
+  accounts: ModelAccounts; query: string; checks?: ModelCheck[];
+}) {
   const match = (words: string) => words.toLowerCase().includes(query.trim().toLowerCase());
   const hf = accounts.hf.offered && match('Hugging Face huggingface inference');
   const copilot = accounts.copilot.view.offered && match('GitHub Copilot');
   const openRouter = match('OpenRouter Open Router');
   const keys = match('API keys OpenAI Anthropic Claude Gemini Google Azure compatible DeepSeek');
   const plan = match('ChatGPT Codex local Ollama');
-  if (!(hf || copilot || openRouter || keys || plan)) return null;
+  const pilots = checks.filter(c => match(c.name + ' ' + c.description));
+  if (!(hf || copilot || openRouter || keys || plan || pilots.length)) return null;
   return <section className="flex flex-col gap-2">
     <h2 className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">AI models</h2>
+    {pilots.map(s => <CheckAccess service={s} key={s.id} />)}
     {hf && <HuggingFaceCard hf={accounts.hf} />}
     {openRouter && <div className={card}>
       {accounts.openRouter || !canSignInToOpenRouter()

@@ -1286,6 +1286,10 @@ describe('the desktop window', () => {
     const settings = w.getByRole('dialog', { name: 'Settings' });
     await settings.getByRole('button', { name: 'Connections', exact: true }).click();
     const search = settings.getByRole('searchbox', { name: 'Search connections' });
+    await search.fill('google drive');
+    await settings.getByRole('button', { name: 'Connect Google Drive' }).click();
+    await search.fill('azure openai');
+    await settings.getByRole('button', { name: 'Check Azure OpenAI access' }).click();
     await search.fill('gitlab');
     await settings.getByRole('button', { name: 'Connect GitLab' }).click();
     expect(await settings.getByText('Linear', { exact: true }).count()).toBe(0);
@@ -1295,7 +1299,8 @@ describe('the desktop window', () => {
     await settings.getByRole('button', { name: 'Disconnect Hugging Face' }).click();
     await settings.getByRole('button', { name: 'Sign in with Hugging Face' }).waitFor();
     expect(await w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.filter(c => c[0] === 'connection')))
-      .toEqual([['connection','gitlab-read',false], ['connection','huggingface',false], ['connection','huggingface',true]]);
+      .toEqual([['connection','google-drive-read',false], ['connection','azure-openai',false],
+        ['connection','gitlab-read',false], ['connection','huggingface',false], ['connection','huggingface',true]]);
   });
 
   it('gives every section of the settings all the height there is', async () => {

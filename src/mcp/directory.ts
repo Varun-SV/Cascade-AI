@@ -1,3 +1,5 @@
+import { WORK_SERVICES } from '../connections/catalog.js';
+
 /** Data only. Shared by the renderer, native clients and the hosted broker.
  * A read preset is a positive list, independent of remote MCP annotations. */
 export interface ReadConnection {
@@ -45,8 +47,17 @@ export const READ_CONNECTIONS: readonly ReadConnection[] = [
   },
 ];
 
+/** The work apps use fixed provider APIs. They never negotiate MCP transports. */
+export const APP_CONNECTIONS: readonly ReadConnection[] = [
+  ...READ_CONNECTIONS,
+  ...WORK_SERVICES.flatMap(s => s.kind === 'model' ? [] : [{
+    id: s.id + '-read', name: s.name, url: s.url, docsUrl: s.docsUrl, scope: s.scope,
+    description: s.description, tools: [s.tool],
+  }]),
+];
+
 export function readConnection(id?: string | null): ReadConnection | undefined {
-  return READ_CONNECTIONS.find(preset => preset.id === id);
+  return APP_CONNECTIONS.find(preset => preset.id === id);
 }
 
 /** Reject mismatched or obsolete directory entries before opening a transport. */

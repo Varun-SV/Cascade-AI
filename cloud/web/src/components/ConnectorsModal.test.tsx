@@ -34,3 +34,23 @@ it('searches accounts, offers reads first, and never asks for a token on a faile
   expect(api).toHaveBeenCalledWith('/api/mcp/oauth/start', expect.objectContaining({body: '{"connectorId":"gitlab-read"}'}));
   modal.unmount();
 });
+
+it('distinguishes unavailable registrations from the independent model pilot', async () => {
+  const api = vi.fn(async (url: string) => Response.json(
+    url === '/api/mcp/servers' ? { servers: [] } : url === '/api/mcp/connectors' ? {
+      connectors: [{ id: 'onedrive-read', name: 'OneDrive · read only', description: 'Select one file',
+        url: 'https://graph.microsoft.com/v1.0/me/drive', oauth: true, readOnly: true, requiresRegistration: true }],
+      modelChecks: [{ id: 'gemini-oauth', name: 'Gemini', description: 'Dedicated project', enabled: true }],
+    } : { error: 'unavailable' }, { status: url === '/api/work/models' ? 503 : 200 },
+  ));
+  vi.stubGlobal('fetch', api);
+  const accounts = { hf: { offered: false }, copilot: { view: { offered: false } }, openRouter: true } as unknown as ModelAccounts;
+  const modal = render(<ConnectorsModal accounts={accounts} onClose={vi.fn()} />);
+  const drive = await screen.findByRole('button', { name: /OneDrive/ });
+  expect(drive.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Check Gemini access' }));
+  await screen.findByText(/Could not start sign-in/);
+  expect(api).toHaveBeenCalledWith('/api/work/models', expect.objectContaining({ body: '{"service":"gemini-oauth"}' }));
+  expect(api).not.toHaveBeenCalledWith('/api/mcp/oauth/start', expect.anything());
+  modal.unmount();
+});

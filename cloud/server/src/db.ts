@@ -1997,6 +1997,12 @@ export class CloudStore {
     return this.deserializeMcpServer(row);
   }
 
+  workGrantVersion(id: string, userId: string, connector: string): number | undefined {
+    const row = this.db.prepare('SELECT grant_version FROM mcp_servers WHERE id = ? AND user_id = ? AND connector_id = ?')
+      .get(id, userId, connector) as { grant_version: number } | undefined;
+    return row?.grant_version;
+  }
+
   // Update in place so neither disabled tools nor the off switch are lost.
   reconnectMcpServer(id: string, userId: string, connector: string, url: string, oauthJson: string): boolean {
     return this.db.prepare('UPDATE mcp_servers SET url = ?, headers_json = NULL, oauth_json = ?, grant_version = grant_version + 1 WHERE id = ? AND user_id = ? AND connector_id = ?')

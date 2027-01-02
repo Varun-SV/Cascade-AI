@@ -85,7 +85,11 @@ export { TaskScheduler } from './scheduler/index.js';
 export { HooksRunner } from './hooks/index.js';
 export { describeProvider, ProvidersWaitingError } from './config/held-providers.js';
 export { connectReadApp, clearReadGrant } from './mcp/connect-read.js';
-export { READ_CONNECTIONS, ATLASSIAN_V2, readConnection, checkReadConnection } from './mcp/directory.js';
+export { checkModelHere, unregisteredWork } from './connections/native.js';
+export { WORK_SERVICES, workService, workApp, type WorkService } from './connections/catalog.js';
+export { catalogSummary, WorkConsent, WORK_CALLBACK, workPage } from './connections/consent.js';
+export { clientFor, renewWork, type WorkGrant } from './connections/oauth.js';
+export { APP_CONNECTIONS, READ_CONNECTIONS, ATLASSIAN_V2, readConnection, checkReadConnection } from './mcp/directory.js';
 export { McpClient, describeMcpServer } from './mcp/client.js';
 export {
   McpOAuthProvider, connectMcpWithLoopbackOAuth, FileMcpOAuthStore, fileOAuthProvider,

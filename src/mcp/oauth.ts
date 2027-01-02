@@ -30,6 +30,7 @@ export type { OAuthTokens, OAuthClientInformationMixed } from '@modelcontextprot
 
 /** The persisted state of one MCP server's OAuth: DCR result, tokens, PKCE verifier. */
 export interface McpOAuthState {
+  work?: import('../connections/oauth.js').WorkGrant;
   clientInformation?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
   codeVerifier?: string;

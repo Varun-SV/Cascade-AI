@@ -273,6 +273,27 @@ test('choosing this computer: what is missing is offered, and set up in a termin
   assert.equal(place.state(), undefined);
 });
 
+test('work app and model pilot actions stay on the trusted CLI list', async () => {
+  let wanted, args;
+  const ids = ['google-calendar','outlook-calendar','google-drive','onedrive','gemini-oauth','azure-openai'];
+  const context = { subscriptions: [], globalState: { get: () => [] } };
+  const vscode = {
+    workspace: { getConfiguration: () => ({ get: () => 'computer' }) }, env: {}, Uri: {},
+    window: {
+      showQuickPick: async items => items.find(i => i.id === wanted || i.action === 'connect'),
+      createTerminal: opts => { args = opts.shellArgs; return { show() {} }; },
+    },
+  };
+  const place = places(context, vscode, {
+    connections: async () => new Map(ids.map(id => [id, false])),
+    program: () => ({ command: 'node', args: ['cascade.js'] }), folder: () => dir, environment: () => ({}),
+  }, { idle() {}, update() {} });
+  for (wanted of ids) {
+    await place.connections();
+    assert.deepEqual(args, ['cascade.js','connections','connect',wanted]);
+  }
+});
+
 test('Connections separates cloud, safe CLI arguments and user-approved local reads', async () => {
   let onComputer = false, enabled, pick, opened, terminal;
   const context = { subscriptions: [], globalState: { get: () => enabled, update: async (_, value) => { enabled = value; } } };
