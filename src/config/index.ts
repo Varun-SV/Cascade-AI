@@ -36,6 +36,7 @@ import { disambiguateMcpServerNames, type McpServerRename } from '../tools/tool-
 import { GLOBAL_KEYSTORE_FILE } from '../constants.js';
 import { openRouterSettingsForOlder } from '../auth/openrouter/older.js';
 import { chatGptPlanReady } from '../auth/chatgpt/store.js';
+import { huggingFaceRow } from '../auth/huggingface.js';
 import { copilotUsable } from '../auth/copilot/account.js';
 import { isPlanBilled } from '../core/router/pricing.js';
 
@@ -47,7 +48,7 @@ import { isPlanBilled } from '../core/router/pricing.js';
 // setup wizard actually allows to be saved as a complete config.
 // The plans are here because their rows are never typed in by a person: ConfigManager.load()
 // adds each only while an account that can use it is signed in (see withPlans).
-const KEY_OPTIONAL_PROVIDER_TYPES = new Set(['ollama', 'openai-compatible', 'chatgpt', 'copilot']);
+const KEY_OPTIONAL_PROVIDER_TYPES = new Set(['ollama', 'openai-compatible', 'chatgpt', 'copilot', 'huggingface']);
 
 /**
  * Whether a provider entry carries a credential at all.
@@ -112,7 +113,8 @@ function isRoutable(p: { type: string; baseUrl?: string; deploymentName?: string
  */
 export function withPlans(providers: ProviderConfig[], dir?: string): ProviderConfig[] {
   return [
-    ...providers.filter((p) => !isPlanBilled({ provider: p.type })),
+    ...providers.filter((p) => p.type !== 'huggingface' && !isPlanBilled({ provider: p.type })),
+    ...huggingFaceRow(dir),
     ...(chatGptPlanReady(dir) ? [{ type: 'chatgpt' as const, label: 'ChatGPT plan' }] : []),
     ...(copilotUsable(dir) ? [{ type: 'copilot' as const, label: 'GitHub Copilot' }] : []),
   ];
@@ -503,7 +505,7 @@ export class ConfigManager {
     try {
       await fs.mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
       // A plan's row is derived from the sign-in at every load, never kept in a project's file.
-      await fs.writeFile(configPath, JSON.stringify(openRouterSettingsForOlder({ ...config, providers: withoutCredentials(config.providers ?? []).filter((p) => !isPlanBilled({ provider: p.type })) }), null, 2), 'utf-8');
+      await fs.writeFile(configPath, JSON.stringify(openRouterSettingsForOlder({ ...config, providers: withoutCredentials(config.providers ?? []).filter((p) => p.type !== 'huggingface' && !isPlanBilled({ provider: p.type })) }), null, 2), 'utf-8');
     } catch (err) {
       try { undo(); } catch { /* reported below with the write's own failure */ }
       throw err;

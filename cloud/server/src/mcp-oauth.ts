@@ -10,7 +10,7 @@
 
 import { randomBytes } from 'node:crypto';
 import {
-  McpOAuthProvider, beginMcpOAuth, completeMcpOAuth, discoverMcpAuthServer, refreshMcpToken,
+  readConnection, McpOAuthProvider, beginMcpOAuth, completeMcpOAuth, discoverMcpAuthServer, refreshMcpToken,
 } from '#cascade-ai';
 import type { McpOAuthState, McpOAuthStore, OAuthTokens, OAuthClientInformationMixed } from '#cascade-ai';
 import type { CloudStore } from './db.js';
@@ -25,6 +25,7 @@ interface StoredMcpOAuth {
 }
 
 interface PendingFlow {
+  reconnectId?: string;
   userId: string;
   serverUrl: string;
   name: string;
@@ -37,6 +38,7 @@ interface PendingFlow {
 const PENDING_TTL_MS = 10 * 60_000;
 
 export interface FinishedOAuthConnect {
+  reconnectId?: string;
   userId: string;
   serverUrl: string;
   name: string;
@@ -63,13 +65,14 @@ export class McpOAuthFlows {
    * pasted token).
    */
   async start(input: {
-    serverUrl: string; name: string; connectorId: string | null; userId: string; redirectUrl: string;
+    serverUrl: string; name: string; connectorId: string | null; userId: string; redirectUrl: string; reconnectId?: string;
   }): Promise<{ authorizeUrl: string } | null> {
     this.sweep();
     const state = randomBytes(16).toString('hex');
     const flow: PendingFlow = { ...input, state: {}, createdAt: Date.now() };
     let captured: URL | undefined;
     const provider = new McpOAuthProvider({
+      scope: readConnection(input.connectorId)?.scope,
       redirectUrl: input.redirectUrl,
       store: this.storeFor(flow),
       redirect: (url) => { captured = url; },
@@ -82,19 +85,23 @@ export class McpOAuthFlows {
     } catch {
       return null; // discovery/registration failed → not an OAuth server for us
     }
-    if (result !== 'REDIRECT' || !captured) return null;
+    if (result !== 'REDIRECT' || !captured || captured.protocol !== 'https:') return null;
     this.pending.set(state, flow);
     return { authorizeUrl: captured.toString() };
   }
 
+  cancel(state: string): void { this.pending.delete(state); }
+
   /** Finish the flow (callback): exchange the code, resolve the AS, return the record. */
-  async finish(input: { state: string; code: string }): Promise<FinishedOAuthConnect> {
+  async finish(input: { state: string; code: string; userId?: string }): Promise<FinishedOAuthConnect> {
     this.sweep();
     const flow = this.pending.get(input.state);
     if (!flow) throw new Error('This authorization link has expired. Please try connecting again.');
     this.pending.delete(input.state);
+    if ((flow.reconnectId || readConnection(flow.connectorId)) && input.userId !== flow.userId) throw new Error('Sign in again to connect this app.');
 
     const provider = new McpOAuthProvider({
+      scope: readConnection(flow.connectorId)?.scope,
       redirectUrl: flow.redirectUrl,
       store: this.storeFor(flow),
       redirect: () => { /* no redirect on the finish leg */ },
@@ -111,7 +118,7 @@ export class McpOAuthFlows {
       authorizationServerUrl,
       expiresAt: tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : undefined,
     };
-    return { userId: flow.userId, serverUrl: flow.serverUrl, name: flow.name, connectorId: flow.connectorId, stored };
+    return { reconnectId: flow.reconnectId, userId: flow.userId, serverUrl: flow.serverUrl, name: flow.name, connectorId: flow.connectorId, stored };
   }
 }
 
@@ -158,32 +165,39 @@ function withRowLock<T>(rowId: string, fn: () => Promise<T>): Promise<T> {
  */
 export async function resolveRunMcpServers(
   store: CloudStore, userId: string, secret: string,
-): Promise<Array<{ id: string; name: string; url: string; headers?: Record<string, string> }>> {
+): Promise<Array<{ id: string; name: string; url: string; readOnlyPreset?: string; readAccess?: () => boolean; headers?: Record<string, string> }>> {
   const rows = store.listEnabledMcpServerRows(userId);
-  const out: Array<{ id: string; name: string; url: string; headers?: Record<string, string> }> = [];
+  const out: Array<{ id: string; name: string; url: string; readOnlyPreset?: string; readAccess?: () => boolean; headers?: Record<string, string> }> = [];
   for (const row of rows) {
+    const preset = readConnection(row.connectorId);
+    if (row.connectorId?.endsWith('-read') && (!preset || row.url !== preset.url || !row.oauth_json || row.headers_json)) continue;
     if (row.headers_json) {
       out.push({ id: row.id, name: row.name, url: row.url, headers: JSON.parse(row.headers_json) as Record<string, string> });
       continue;
     }
     if (row.oauth_json) {
-      const captured = row.oauth_json;
       try {
         const accessToken = await withRowLock(row.id, async () => {
           // Re-read INSIDE the lock. `row` was captured before waiting, and a
           // refresh that finished while we waited has already persisted a newer
           // blob — refreshing again from the captured copy would present the
           // rotated-away token.
-          const current = store.getMcpServerOAuth(row.id, userId) ?? captured;
+          const current = store.getMcpServerOAuth(row.id, userId, row.grantVersion);
+          if (!current) throw new Error('App disconnected.');
           let blob = JSON.parse(decryptAtRest(current, secret)) as StoredMcpOAuth;
           const refreshed = await ensureFreshToken(blob);
           if (refreshed) {
             blob = refreshed;
-            store.updateMcpServerOAuth(row.id, userId, encryptAtRest(JSON.stringify(blob), secret));
+            const rotated = encryptAtRest(JSON.stringify(blob), secret);
+            if (!store.updateMcpServerOAuth(row.id, userId, rotated, current)) {
+              throw new Error('App connection changed.');
+            }
           }
           return blob.tokens.access_token;
         });
-        out.push({ id: row.id, name: row.name, url: row.url, headers: { Authorization: `Bearer ${accessToken}` } });
+        out.push({ id: row.id, name: row.name, url: row.url, ...(preset ? {
+          readOnlyPreset: preset.id, readAccess: () => store.hasEnabledMcpGrant(row.id, userId, row.grantVersion),
+        } : {}), headers: { Authorization: `Bearer ${accessToken}` } });
       } catch {
         // Undecodable or refresh failed — skip; the user can reconnect.
       }

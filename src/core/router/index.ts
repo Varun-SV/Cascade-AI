@@ -24,6 +24,7 @@ import { AzureOpenAIProvider, azureModelForDeployment } from '../../providers/az
 import { GeminiProvider } from '../../providers/gemini.js';
 import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
+import { HuggingFaceProvider } from '../../providers/huggingface.js';
 import { OpenRouterProvider } from '../../providers/openrouter.js';
 import { isFreeOffer, OPENROUTER_MODEL_PREFIX, openRouterModelId } from '../../providers/openrouter/catalog.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
@@ -361,7 +362,7 @@ const provenKey = (cfg: ProviderConfig): string =>
  * whether an account is signed in on this machine. Asking either again takes no time.
  */
 const answersKeep = (cfg: ProviderConfig): boolean =>
-  !isPlanBilled({ provider: cfg.type }) && cfg.privateNetwork !== true && !isLocalEndpoint(cfg);
+  cfg.type !== 'huggingface' && !isPlanBilled({ provider: cfg.type }) && cfg.privateNetwork !== true && !isLocalEndpoint(cfg);
 
 /**
  * Random stand-ins for credentials seen this process, so the discovery cache
@@ -905,7 +906,7 @@ export class CascadeRouter extends EventEmitter {
       if (!model) {
         const why = this.whyUnusable();
         if (why) throw new NoUsableProviderError(why);
-        const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot'];
+        const knownProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot', 'huggingface'];
         const hasProviderPrefix = override.includes(':') &&
           knownProviders.some(p => override.startsWith(p + ':'));
         if (hasProviderPrefix) {
@@ -1131,7 +1132,7 @@ export class CascadeRouter extends EventEmitter {
    * best-effort + time-boxed, so offline/error simply keeps the bundled catalog.
    */
   private async validateCloudProviderModels(config: CascadeConfig): Promise<void> {
-    const providers: ProviderType[] = ['anthropic', 'openai', 'gemini', 'openrouter', 'chatgpt', 'copilot'];
+    const providers: ProviderType[] = ['anthropic', 'openai', 'gemini', 'openrouter', 'chatgpt', 'copilot', 'huggingface'];
     await Promise.all(providers.map(async (type) => {
       if (!this.selector.isProviderAvailable(type)) return;
       const cfg = config.providers.find((p) => p.type === type);
@@ -1144,12 +1145,12 @@ export class CascadeRouter extends EventEmitter {
       // A plan (ChatGPT, Copilot) has no key in config: its credential is the signed-in
       // account, and its model list is per account, so it is never served from
       // the per-process cache (an account switch must show the new list).
-      if (!cfg || (!isPlanBilled({ provider: type }) && !hasProviderCredential(cfg))) return;
+      if (!cfg || (type !== 'huggingface' && !isPlanBilled({ provider: type }) && !hasProviderCredential(cfg))) return;
       const entry = await withTimeout(this.listedModels(cfg), type === 'copilot' ? PLAN_DISCOVERY_TIMEOUT_MS : DISCOVERY_TIMEOUT_MS, `${type === 'copilot' ? 'GitHub Copilot' : type} model discovery timed out`)
         .catch((e: unknown) => {
           // Best-effort: offline/error leaves today's behaviour intact. Copilot and OpenRouter have no bundled list, so
           // without their own there is nothing to run on, and whoever asks why no model is there is told.
-          if (type === 'copilot' || type === 'openrouter') this.emitProbeFailure(cfg, config.providers, e instanceof Error ? e.message : String(e));
+          if (type === 'copilot' || type === 'openrouter' || type === 'huggingface') this.emitProbeFailure(cfg, config.providers, e instanceof Error ? e.message : String(e));
           return undefined;
         });
       if (!entry) return; // empty/unreachable → keep the static catalog
@@ -1199,7 +1200,7 @@ export class CascadeRouter extends EventEmitter {
    * models without a package upgrade. Mirrors discoverOllamaModels.
    */
   private async discoverProviderModels(): Promise<void> {
-    const cloud: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'chatgpt', 'copilot'];
+    const cloud: ProviderType[] = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'chatgpt', 'copilot', 'huggingface'];
     const tasks = cloud.map(async (type) => {
       if (!this.selector.isProviderAvailable(type)) return;
       const cfg = this.config.providers.find((p) => p.type === type) ?? { type };
@@ -2949,6 +2950,7 @@ export class CascadeRouter extends EventEmitter {
       case 'azure': return new AzureOpenAIProvider(cfg, model);
       case 'ollama': return new OllamaProvider(cfg, model);
       case 'openai-compatible': return new OpenAICompatibleProvider(cfg, model);
+      case 'huggingface': return new HuggingFaceProvider(cfg, model);
       case 'openrouter': return new OpenRouterProvider(cfg, model);
       case 'chatgpt': return new ChatGptProvider(cfg, model);
       case 'copilot': return new CopilotProvider(cfg, model, { signIn: copilotSignInFor(cfg) });
@@ -2968,7 +2970,7 @@ export class CascadeRouter extends EventEmitter {
     // seed so the client can be built for the availability check and model
     // listing; the real models are discovered from the endpoint.
     // The plans too: their models are the signed-in account's own list, fetched live.
-    if (type === 'openai-compatible' || type === 'azure' || type === 'openrouter' || isPlanBilled({ provider: type })) {
+    if (type === 'openai-compatible' || type === 'azure' || type === 'openrouter' || type === 'huggingface' || isPlanBilled({ provider: type })) {
       return {
         id: type, name: type, provider: type,
         contextWindow: 32_000, isVisionCapable: false,

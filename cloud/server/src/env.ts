@@ -163,6 +163,8 @@ const EnvSchema = z.object({
   // "Continue with GitHub Copilot": a GitHub App of this server's own, with the redirect
   // <OAUTH_REDIRECT_BASE_URL>/auth/copilot/callback. Needs APP_PROVIDER_KEYS_SECRET as well,
   // which what GitHub gives is encrypted with. Any of the three unset: the feature is off.
+  // Optional registered public OAuth app instead of automatic client discovery.
+  HUGGINGFACE_CLIENT_ID: z.string().trim().optional(),
   GITHUB_COPILOT_CLIENT_ID: z.string().trim().optional(),
   GITHUB_COPILOT_CLIENT_SECRET: z.string().trim().optional(),
   // Where GitHub's kit for it is kept, some 450 MB while it is fetched and 275 MB after. Default: the

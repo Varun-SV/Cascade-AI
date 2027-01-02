@@ -150,10 +150,18 @@ describe('ConversationSidebar', () => {
   it('keeps every account action in the account menu', () => {
     renderSidebar();
     fireEvent.click(screen.getByRole('button', { name: 'Account' }));
-    for (const name of ['Spend & savings', 'Settings', 'Memory', 'Connectors', 'API keys', 'Files', 'Import chats or memories',
+    for (const name of ['Spend & savings', 'Settings', 'Memory', 'Connections', 'API keys', 'Files', 'Import chats or memories',
       'Continue on another device', 'Upgrade', 'Documentation', 'Sign out']) {
       expect(screen.getByRole('menuitem', { name })).toBeInTheDocument();
     }
+  });
+
+  it('opens the model and app directory from the account menu', () => {
+    const onOpenConnectors = vi.fn();
+    renderSidebar({ onOpenConnectors });
+    fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Connections' }));
+    expect(onOpenConnectors).toHaveBeenCalledTimes(1);
   });
 
   it('opens the spend & savings report from the account menu', () => {

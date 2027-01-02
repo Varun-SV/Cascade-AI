@@ -34,6 +34,7 @@ interface Provider {
 const PROVIDERS: ReadonlyArray<{ title: string; of: Provider[] }> = [
   { title: 'Without a key', of: [
     { id: 'openrouter', name: 'OpenRouter', description: 'Free models to start with. Sign in with your browser: no card, no key.', keyPlaceholder: '', viaSignIn: true },
+    { id: 'huggingface', name: 'Hugging Face', description: 'Sign in for inference models. Usage may cost money.', keyPlaceholder: '', viaSignIn: true },
     { id: 'chatgpt', name: 'ChatGPT plan', description: 'Use the paid ChatGPT plan you have.', keyPlaceholder: '', viaSignIn: true },
     { id: 'copilot', name: 'GitHub Copilot', description: 'Use the models of the Copilot plan you have.', keyPlaceholder: '', viaSignIn: true },
     { id: 'ollama', name: 'Ollama', description: 'Models on this computer, for those who run them already.', keyPlaceholder: '(local)', noKey: true },
@@ -80,6 +81,18 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
   };
   const [saving, setSaving] = useState(false);
   // ChatGPT plan: signed in (and approved for plan usage), which stands in for a key.
+  const [hfBusy, waitForHf] = useState(false);
+  const [hfNote, showHfNote] = useState('');
+  const signInHf = async () => {
+    waitForHf(true);
+    showHfNote('');
+    try {
+      const result = await window.cascade?.connections?.change('huggingface');
+      if (result?.ready) setStep('workspace');
+      else showHfNote(result?.message || 'Hugging Face is unavailable.');
+    } catch { showHfNote('Could not finish sign-in. Try again.'); }
+    finally { waitForHf(false); }
+  };
   const [chatgptDone, setChatgptDone] = useState<string | null>(null);
   const [chatgptBusy, setChatgptBusy] = useState(false);
   const [chatgptNote, setChatgptNote] = useState('');
@@ -309,7 +322,7 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
               {PROVIDERS.map(({ title, of }) => (
                 <section key={title}>
                   <h2>{title}</h2>
-                  {of.filter((p) => (p.id !== 'copilot' || copilot?.offered) && (p.id !== 'openrouter' || openrouter)).map((p) => (
+                  {of.filter((p) => (p.id !== 'copilot' || copilot?.offered) && (p.id !== 'openrouter' || openrouter) && (p.id !== 'huggingface' || window.cascade?.connections)).map((p) => (
                     <button key={p.id} type="button" role="radio" aria-checked={selectedProvider?.id === p.id} onClick={() => chooseProvider(p)}>
                       <span><b>{p.name}</b><small>{p.description}</small></span>
                       {selectedProvider?.id === p.id && <Check size={16} />}
@@ -342,6 +355,18 @@ export function OnboardingView({ notice, initialWorkspace, onSetUp }: {
         )}
         {step === 'apikey' && selectedProvider?.id === 'openrouter' && openrouter && (
           <OpenRouterConnect view={openrouter} onBack={() => setStep('provider')} onDone={() => setStep('workspace')} />
+        )}
+        {step === 'apikey' && selectedProvider?.id === 'huggingface' && (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+              Approve profile and inference access in your browser. Prompts and tool results go to Hugging Face and its inference providers. Usage may cost money on your account.
+            </p>
+            {hfNote && <p role="alert">{hfNote}</p>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="cx-btn" onClick={() => hfBusy ? void window.cascade?.connections?.cancel() : setStep('provider')}>{hfBusy ? 'Cancel sign-in' : 'Back'}</button>
+              <button type="button" className="cx-btn is-main" disabled={hfBusy} onClick={() => void signInHf()}>{hfBusy ? 'Finish in your browser…' : 'Sign in with Hugging Face'}</button>
+            </div>
+          </div>
         )}
         {step === 'apikey' && selectedProvider?.id === 'chatgpt' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

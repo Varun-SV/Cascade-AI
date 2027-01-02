@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plug, Trash2, Plus, GitBranch, Hash, Globe, ShieldCheck, Loader2, ExternalLink, LogIn, Search, Zap, ChevronDown, ChevronRight, Wrench } from 'lucide-react';
+import ModelConnections, { type ModelAccounts } from '../keys/ModelConnections.js';
 import Modal from './Modal.js';
 import {
   fetchConnectors, fetchMcpServers, addMcpServer, setMcpServerEnabled, deleteMcpServer, startMcpOAuth,
@@ -44,7 +45,7 @@ function ConnectorIcon({ id, color, name }: { id: string | null; color?: string;
   return <Plug size={16} className="text-ink-200" />;
 }
 
-export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
+export default function ConnectorsModal({ onClose, accounts }: { onClose: () => void; accounts?: ModelAccounts }) {
   const [connectors, setConnectors] = useState<ConnectorEntry[]>([]);
   const [servers, setServers] = useState<McpServer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,6 +58,7 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState({ name: '', url: '', token: '' });
   // A hosted OAuth connector mid one-click redirect (shows a spinner on its card).
   const [connectingId, setConnectingId] = useState<string | null>(null);
+  const [advanced, setAdvanced] = useState(false);
   const [query, setQuery] = useState('');
   // Per-tool selection: which server rows are expanded, and the discovered
   // tools per server (fetched on first expand, refreshable).
@@ -66,23 +68,27 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
   const connectorById = useMemo(() => new Map(connectors.map((c) => [c.id, c])), [connectors]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return connectors;
-    return connectors.filter((c) => c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q));
-  }, [connectors, query]);
+    return connectors.filter(c => (advanced || c.readOnly) && (c.name + ' ' + c.description).toLowerCase().includes(q));
+  }, [connectors, advanced, query]);
 
   function refresh() {
-    return fetchMcpServers().then((r) => setServers(r.servers)).catch(() => setServers([]));
+    return fetchMcpServers().then((r) => setServers(r.servers)).catch(() => setError('Could not check your saved connections.'));
   }
 
   useEffect(() => {
-    Promise.all([fetchConnectors().then((r) => setConnectors(r.connectors)).catch(() => {}), refresh()])
+    Promise.all([fetchConnectors().then((r) => setConnectors(r.connectors)).catch(() => setError('Could not load the app directory.')), refresh()])
       .finally(() => setLoading(false));
     // Returning from an OAuth connect (top-level redirect back to the app).
     const params = new URLSearchParams(window.location.search);
     const mcp = params.get('mcp');
-    if (mcp === 'connected') setNotice('Connected — the server is ready to use.');
+    const hf = params.get('huggingface');
+    if (hf) setNotice(hf === 'connected' ? 'Hugging Face connected. Check models to test access.' :
+      hf === 'cancelled' ? 'Hugging Face sign-in cancelled.' : 'Could not connect Hugging Face. Try signing in again.');
+    if (mcp === 'connected') setNotice('Sign-in saved. Open Tools to check access and choose what Cascade can use.');
     else if (mcp === 'error') setNotice('That connection could not be completed. Please try again.');
-    if (mcp) {
+    if (mcp || hf || params.has('connections')) {
+      params.delete('connections');
+      params.delete('huggingface');
       params.delete('mcp');
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`);
     }
@@ -119,7 +125,7 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
   // Directory click. A hosted OAuth connector goes STRAIGHT to sign-in (no form,
   // no URL, no token) — the Claude-style one-click. Everything else (token-based
   // like GitHub, or "bring your URL" like Slack/Google) opens the config form.
-  async function pickConnector(c: ConnectorEntry) {
+  async function pickConnector(c: ConnectorEntry, reconnectId?: string) {
     if (connectingId) return;
     // Public, no-auth hosted server → add it directly, one click, no form.
     if (c.url && !c.requiresUrl && !c.oauth && !c.tokenLabel) {
@@ -147,7 +153,7 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
         return;
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Could not start sign-in.');
-        startAdd(c); // configuration issue — fall back to the token form
+        if (!c.readOnly && !reconnectId) startAdd(c); // configuration issue — fall back to the token form
       } finally {
         setConnectingId(null);
       }
@@ -157,12 +163,13 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
       setConnectingId(c.id);
       setError(null);
       try {
-        const r = await startMcpOAuth({ connectorId: c.id });
+        const r = await startMcpOAuth({ connectorId: c.id, reconnectId });
         if (r.oauth && r.authorizeUrl) { window.location.href = r.authorizeUrl; return; }
-        startAdd(c); // server didn't offer OAuth after all — fall back to the form
+        if (c.readOnly || reconnectId) { setError('This app did not offer sign-in. Check that your organization allows MCP, then try again.'); return; }
+        startAdd(c);
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Could not start sign-in.');
-        startAdd(c);
+        if (!c.readOnly && !reconnectId) startAdd(c);
       } finally {
         setConnectingId(null);
       }
@@ -269,14 +276,22 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
   const showOAuth = adding === 'custom' || (!!adding && adding.oauth === true);
 
   return (
-    <Modal title="Connectors & MCP" onClose={onClose} maxWidth="max-w-lg">
+    <Modal title="Connections" onClose={onClose} maxWidth="max-w-xl">
       <div className="flex flex-col gap-5 p-4">
-        <p className="text-xs leading-relaxed text-ink-400">
-          Give Cascade tools from other apps by connecting a remote{' '}
-          <span className="text-ink-200">MCP server</span>. Enabled connections are available to every
-          orchestrated run. Sign in with OAuth where supported, or paste a token — either way it's stored on the server and never shown again.
-        </p>
-
+        <div className="relative">
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
+          <input value={query} onChange={e => setQuery(e.target.value)} aria-label="Search connections"
+            placeholder="Search AI models and apps…" type="search"
+            className="w-full rounded-lg border border-elev/10 bg-elev/[0.06] py-2 pl-9 pr-3 text-sm text-ink-100 focus:border-accent-500" />
+        </div>
+        {accounts && !adding && <ModelConnections accounts={accounts} query={query} />}
+        <div>
+          <h2 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-400">Apps &amp; tools · Cloud</h2>
+          <p className="text-xs leading-relaxed text-ink-400">Enabled apps can share results with the models used for your runs.
+            Read-only limits apply to each connection separately. Other connections and the provider’s grant can give wider access.
+            Revoke access at the provider after removing an app.</p>
+        </div>
+        {!adding && error && <p role="alert" className="text-xs text-danger-300">{error}</p>}
         {notice && (
           <div className="rounded-lg border border-accent-500/20 bg-accent-500/[0.06] px-3 py-2 text-xs text-ink-200">{notice}</div>
         )}
@@ -289,7 +304,9 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
             {servers.length > 0 && (
               <div className="flex flex-col gap-2">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">Your connections</p>
-                {servers.map((s) => {
+                {servers.filter(s => (s.name + ' ' + s.url).toLowerCase().includes(query.trim().toLowerCase())).map((s) => {
+                  const preset = s.connectorId ? connectorById.get(s.connectorId) : undefined;
+                  const oldJira = preset?.id === 'atlassian' && s.url.startsWith('https://mcp.atlassian.com/v1/');
                   const isOpen = expanded.has(s.id);
                   const state = toolsFor[s.id];
                   const offCount = state ? state.tools.filter((t) => s.disabledTools.includes(t.name)).length : 0;
@@ -307,6 +324,10 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
                             )}
                           </div>
                           <div className="truncate text-[11px] text-ink-500">{s.url}</div>
+                          {preset && (oldJira || preset.readOnly) && <button disabled={!!connectingId}
+                            onClick={() => void pickConnector(preset, s.id)} className="text-[11px] text-accent-300 underline">
+                            {oldJira ? 'Upgrade to v2 and sign in again' : 'Reconnect'}
+                          </button>}
                         </div>
                         <button
                           type="button"
@@ -456,16 +477,10 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
             ) : (
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-400">Add a connector</p>
-                  <div className="relative">
-                    <Search size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-ink-500" />
-                    <input
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Search…"
-                      className="w-36 rounded-lg border border-elev/10 bg-elev/[0.06] py-1 pl-6 pr-2 text-xs text-ink-100 outline-none placeholder:text-ink-500 focus:w-44"
-                    />
-                  </div>
+                  <p className="text-xs font-semibold text-ink-300">{advanced ? 'All apps · some can write' : 'Read-only apps'}</p>
+                  <button className="text-xs text-accent-300 underline" aria-pressed={advanced} onClick={() => setAdvanced(!advanced)}>
+                    {advanced ? 'Show read-only apps' : 'Show all apps & custom MCP'}
+                  </button>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {filtered.map((c) => {
@@ -499,9 +514,9 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
                     );
                   })}
                   {filtered.length === 0 && (
-                    <p className="col-span-full px-1 py-3 text-center text-[11px] text-ink-500">No connectors match “{query}”.</p>
+                    <p className="col-span-full px-1 py-3 text-center text-[11px] text-ink-500">No apps in this view match “{query}”.</p>
                   )}
-                  <button
+                  {advanced && <button
                     type="button"
                     onClick={() => startAdd('custom')}
                     className="flex items-start gap-2.5 rounded-xl border border-dashed border-elev/15 p-3 text-left transition-colors hover:border-accent-500/30 hover:bg-accent-500/[0.05]"
@@ -511,7 +526,7 @@ export default function ConnectorsModal({ onClose }: { onClose: () => void }) {
                       <div className="text-sm font-medium text-ink-100">Custom MCP server</div>
                       <div className="text-[11px] leading-snug text-ink-500">Point at any remote (https) MCP endpoint.</div>
                     </div>
-                  </button>
+                  </button>}
                 </div>
               </div>
             )}

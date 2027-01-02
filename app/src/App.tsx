@@ -253,8 +253,13 @@ declare global {
         syncPush(passphrase: string): Promise<{ ok: boolean; error?: string; version?: number }>;
         syncPull(passphrase: string): Promise<{ ok: boolean; error?: string; empty?: boolean; applied?: boolean; skipped?: { removed: string[]; clearedPins: string[]; revokedCredentials?: number; unusableCredentials?: number } }>;
       };
+      connections?: {
+        status(): Promise<{ login: string | null; ready: boolean; busy: boolean }>;
+        change(id: string, disconnect?: boolean): Promise<{ login: string | null; ready: boolean; busy: boolean; message: string }>;
+        cancel(): Promise<void>;
+      };
       mcp?: {
-        list(): Promise<{ servers: Array<{ name: string; target: string; kind: 'oauth' | 'token' | 'local' | 'open' }> }>;
+        list(): Promise<{ servers: Array<{ name: string; target: string; readOnlyPreset?: string; kind: 'oauth' | 'token' | 'local' | 'open' }> }>;
         connectOAuth(url: string, name?: string): Promise<{ ok: boolean; error?: string; name?: string }>;
         remove(name: string): Promise<{ ok: boolean }>;
         tools(): Promise<{

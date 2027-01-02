@@ -484,11 +484,12 @@ export function registerCloudAuthIpc(loadCore: () => unknown, hooks: ConfigHooks
 
   ipcMain.handle('mcp:list', () => {
     const cfg = hooks.getConfig();
-    const servers = (cfg?.tools?.mcpServers ?? []) as Array<{ name: string; url?: string; command?: string; headers?: unknown; oauthStore?: string }>;
+    const servers = (cfg?.tools?.mcpServers ?? []) as Array<{ name: string; url?: string; command?: string; headers?: unknown; oauthStore?: string; readOnlyPreset?: string }>;
     return {
       servers: servers.map((s) => ({
         name: s.name,
         target: s.url ?? s.command ?? '',
+        readOnlyPreset: s.readOnlyPreset,
         kind: s.oauthStore ? 'oauth' : s.headers ? 'token' : s.command ? 'local' : 'open',
       })),
     };
@@ -503,10 +504,11 @@ export function registerCloudAuthIpc(loadCore: () => unknown, hooks: ConfigHooks
     if (!cfg) return { ok: false, error: 'Your settings are not ready yet.' };
     const { connectMcpWithLoopbackOAuth, FileMcpOAuthStore } = core();
     cfg.tools = cfg.tools ?? {};
-    const servers = (cfg.tools.mcpServers ?? []) as Array<{ name: string }>;
+    const servers = (cfg.tools.mcpServers ?? []) as Array<{ name: string; readOnlyPreset?: string }>;
     // Re-connecting the SAME server updates it in place; only a genuinely new
     // one that would collide gets suffixed.
     const existingIdx = servers.findIndex((s) => s.name === name);
+    if (servers[existingIdx]?.readOnlyPreset) return { ok: false, error: 'Choose another name. This one belongs to a read-only app.' };
     const finalName = existingIdx >= 0
       ? name
       : core().uniqueMcpServerName(name, servers.map((s) => s.name));

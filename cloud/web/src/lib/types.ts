@@ -1,6 +1,6 @@
 export type ProviderType = 'anthropic' | 'openai' | 'gemini' | 'azure' | 'openai-compatible' | 'openrouter' | 'ollama'
   /** The person's own GitHub Copilot plan. Never stored with the keys: it is put in when a run is sent (lib/copilot.ts). */
-  | 'copilot';
+  | 'copilot' | 'huggingface';
 
 export interface ProviderConfig {
   type: ProviderType;

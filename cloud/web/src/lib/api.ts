@@ -12,6 +12,7 @@ export interface CloudConfig {
   devLoginEnabled: boolean;
   /** Whether a person can connect their own GitHub Copilot plan here. Absent means no. */
   copilot?: boolean;
+  huggingface?: boolean;
   /**
    * Whether this deployment has a hosted browser at all.
    *
@@ -98,7 +99,7 @@ export function pushKeySync(blob: KeySyncBlob): Promise<{ ok: boolean; version: 
 }
 
 /** Begin an OAuth "Connect" for an MCP server. `oauth:false` → no OAuth; paste a token. */
-export function startMcpOAuth(payload: { connectorId?: string; name?: string; url?: string }): Promise<{ oauth: boolean; authorizeUrl?: string }> {
+export function startMcpOAuth(payload: { reconnectId?: string; connectorId?: string; name?: string; url?: string }): Promise<{ oauth: boolean; authorizeUrl?: string }> {
   return json(fetch('/api/mcp/oauth/start', {
     method: 'POST',
     credentials: 'include',
@@ -425,6 +426,7 @@ export interface ConnectorEntry {
   requiresUrl: boolean;
   /** Hosted server speaks OAuth 2.1 — one-click "Connect", no token to paste. */
   oauth?: boolean;
+  readOnly?: boolean;
   /** Our own registered OAuth app is configured for this connector (server-side
    *  secret) → one-click "Connect" even without Dynamic Client Registration. */
   broker?: boolean;

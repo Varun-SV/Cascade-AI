@@ -174,3 +174,23 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+test('Connections opens directly and distinguishes read-only apps from broader access on a phone', async ({ page }) => {
+  const stub = await startStubLLM();
+  try {
+    await openChat(page, stub.url, autonomousLogin);
+    autonomousLogin = await page.context().cookies();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?connections=open');
+    const search = page.getByRole('searchbox', { name: 'Search connections' });
+    await expect(search).toBeVisible();
+    await search.fill('GitLab');
+    await expect(page.getByRole('button', { name: /GitLab · read only/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Connect.*Linear/ })).toHaveCount(0);
+    await search.fill('Notion');
+    await expect(page.getByRole('button', { name: /Notion/ })).toHaveCount(1);
+    await page.getByRole('button', { name: /Show all apps/ }).click();
+    await expect(page.getByRole('button', { name: /Notion/ })).toHaveCount(2);
+    await expect(page.getByText('Custom MCP server', { exact: true })).toBeVisible();
+  } finally { await stub.close(); }
+});

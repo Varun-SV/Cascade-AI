@@ -326,6 +326,7 @@ interface DbMcpServerRow {
   enabled: number;
   created_at: number;
   oauth_json?: string | null;
+  grant_version: number;
   disabled_tools_json?: string | null;
 }
 
@@ -699,6 +700,11 @@ export class CloudStore {
         updated_at INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS huggingface_accounts (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        blob TEXT NOT NULL
+      );
+
       -- A person's own GitHub Copilot plan (copilot.ts). The blob is their GitHub token,
       -- AES-256-GCM; null once GitHub no longer renews it, with the login kept to say whose it was.
       CREATE TABLE IF NOT EXISTS copilot_accounts (
@@ -746,6 +752,8 @@ export class CloudStore {
     if (!hasCol('users', 'subscription_current_end')) this.db.exec('ALTER TABLE users ADD COLUMN subscription_current_end INTEGER');
     // MCP OAuth: the server's encrypted OAuth state (tokens + client reg + AS url).
     if (!hasCol('mcp_servers', 'oauth_json')) this.db.exec('ALTER TABLE mcp_servers ADD COLUMN oauth_json TEXT');
+    // The row ID plus this version identifies one grant across token rotations.
+    if (!hasCol('mcp_servers', 'grant_version')) this.db.exec('ALTER TABLE mcp_servers ADD COLUMN grant_version INTEGER NOT NULL DEFAULT 0');
     // Per-tool selection: which of this server's tools the user switched off.
     if (!hasCol('mcp_servers', 'disabled_tools_json')) {
       this.db.exec('ALTER TABLE mcp_servers ADD COLUMN disabled_tools_json TEXT');
@@ -1900,11 +1908,11 @@ export class CloudStore {
 
   /** Raw enabled rows (id + headers_json + oauth_json) for run wiring, so OAuth
    *  tokens can be decrypted/refreshed and their fresh header injected. */
-  listEnabledMcpServerRows(userId: string): Array<{ id: string; name: string; url: string; headers_json: string | null; oauth_json: string | null }> {
+  listEnabledMcpServerRows(userId: string): Array<{ grantVersion: number; connectorId: string | null; id: string; name: string; url: string; headers_json: string | null; oauth_json: string | null }> {
     const rows = this.db
       .prepare('SELECT * FROM mcp_servers WHERE user_id = ? AND enabled = 1 ORDER BY created_at ASC, rowid ASC')
       .all(userId) as DbMcpServerRow[];
-    return rows.map((r) => ({ id: r.id, name: r.name, url: r.url, headers_json: r.headers_json ?? null, oauth_json: r.oauth_json ?? null }));
+    return rows.map((r) => ({ id: r.id, grantVersion: r.grant_version, connectorId: r.connector_id, name: r.name, url: r.url, headers_json: r.headers_json ?? null, oauth_json: r.oauth_json ?? null }));
   }
 
   /**
@@ -1981,6 +1989,7 @@ export class CloudStore {
       enabled: 1,
       created_at: Date.now(),
       oauth_json: input.oauthJson ?? null,
+      grant_version: 0,
     };
     this.db
       .prepare('INSERT INTO mcp_servers (id, user_id, name, url, headers_json, connector_id, enabled, created_at, oauth_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -1988,8 +1997,20 @@ export class CloudStore {
     return this.deserializeMcpServer(row);
   }
 
-  /** Persist refreshed OAuth state for a server (encrypted blob, opaque here). */
-  updateMcpServerOAuth(id: string, userId: string, oauthJson: string): boolean {
+  // Update in place so neither disabled tools nor the off switch are lost.
+  reconnectMcpServer(id: string, userId: string, connector: string, url: string, oauthJson: string): boolean {
+    return this.db.prepare('UPDATE mcp_servers SET url = ?, headers_json = NULL, oauth_json = ?, grant_version = grant_version + 1 WHERE id = ? AND user_id = ? AND connector_id = ?')
+      .run(url, oauthJson, id, userId, connector).changes > 0;
+  }
+
+  hasEnabledMcpGrant(id: string, userId: string, version: number): boolean {
+    return !!this.db.prepare('SELECT 1 FROM mcp_servers WHERE id = ? AND user_id = ? AND enabled = 1 AND grant_version = ? AND oauth_json IS NOT NULL')
+      .get(id, userId, version);
+  }
+
+  updateMcpServerOAuth(id: string, userId: string, oauthJson: string, expected?: string): boolean {
+    if (expected !== undefined) return this.db.prepare('UPDATE mcp_servers SET oauth_json = ? WHERE id = ? AND user_id = ? AND oauth_json = ?')
+      .run(oauthJson, id, userId, expected).changes > 0;
     return this.db.prepare('UPDATE mcp_servers SET oauth_json = ? WHERE id = ? AND user_id = ?').run(oauthJson, id, userId).changes > 0;
   }
 
@@ -2000,10 +2021,10 @@ export class CloudStore {
    * another caller can have refreshed and re-persisted the token while it waited
    * for the per-row lock, and re-refreshing a rotated token fails.
    */
-  getMcpServerOAuth(id: string, userId: string): string | null {
+  getMcpServerOAuth(id: string, userId: string, version: number): string | null {
     const row = this.db
-      .prepare('SELECT oauth_json FROM mcp_servers WHERE id = ? AND user_id = ?')
-      .get(id, userId) as { oauth_json: string | null } | undefined;
+      .prepare('SELECT oauth_json FROM mcp_servers WHERE id = ? AND user_id = ? AND enabled = 1 AND grant_version = ?')
+      .get(id, userId, version) as { oauth_json: string | null } | undefined;
     return row?.oauth_json ?? null;
   }
 
@@ -2051,8 +2072,8 @@ export class CloudStore {
 
   setMcpServerEnabled(id: string, userId: string, enabled: boolean): boolean {
     const info = this.db
-      .prepare('UPDATE mcp_servers SET enabled = ? WHERE id = ? AND user_id = ?')
-      .run(enabled ? 1 : 0, id, userId);
+      .prepare('UPDATE mcp_servers SET enabled = ?, grant_version = grant_version + (enabled <> ?) WHERE id = ? AND user_id = ?')
+      .run(enabled ? 1 : 0, enabled ? 1 : 0, id, userId);
     return info.changes > 0;
   }
 
@@ -2418,6 +2439,14 @@ export class CloudStore {
 
   deleteAppProviderKeys(userId: string): boolean {
     return this.db.prepare('DELETE FROM app_provider_keys WHERE user_id = ?').run(userId).changes > 0;
+  }
+
+  huggingFaceBlob(userId: string): string | undefined {
+    return (this.db.prepare('SELECT blob FROM huggingface_accounts WHERE user_id = ?').get(userId) as { blob: string } | undefined)?.blob;
+  }
+  setHuggingFaceBlob(userId: string, blob?: string): void {
+    if (!blob) this.db.prepare('DELETE FROM huggingface_accounts WHERE user_id = ?').run(userId);
+    else this.db.prepare('INSERT INTO huggingface_accounts (user_id, blob) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET blob = excluded.blob').run(userId, blob);
   }
 
   setCopilotAccount(userId: string, login: string, blob: string | null, now: number): void {

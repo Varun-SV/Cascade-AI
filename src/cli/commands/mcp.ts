@@ -9,7 +9,7 @@
 import chalk from 'chalk';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { openSystemBrowser } from '../../auth/chatgpt/index.js';
 import { ConfigManager } from '../../config/index.js';
 import { connectMcpWithLoopbackOAuth, FileMcpOAuthStore } from '../../mcp/oauth.js';
 import { uniqueMcpServerName, removeMcpServerDenials } from '../../tools/tool-name.js';
@@ -17,9 +17,7 @@ import { uniqueMcpServerName, removeMcpServerDenials } from '../../tools/tool-na
 
 function openBrowser(url: string): void {
   try {
-    if (process.platform === 'darwin') spawn('open', [url], { stdio: 'ignore', detached: true }).unref();
-    else if (process.platform === 'win32') spawn('cmd', ['/c', 'start', '', url], { stdio: 'ignore', detached: true }).unref();
-    else spawn('xdg-open', [url], { stdio: 'ignore', detached: true }).unref();
+    if (new URL(url).protocol === 'https:') openSystemBrowser(url);
   } catch {
     /* headless — the printed URL still works */
   }
@@ -54,6 +52,7 @@ export async function mcpConnectCommand(url: string, opts: { name?: string } = {
     config.tools = config.tools ?? ({} as typeof config.tools);
     const servers = config.tools.mcpServers ?? [];
     const existingIdx = servers.findIndex((s) => s.name === desiredName);
+    if (servers[existingIdx]?.readOnlyPreset) throw new Error('Choose another name. This connection belongs to a read-only app.');
     const name = existingIdx >= 0 ? desiredName : uniqueMcpServerName(desiredName, servers.map((s) => s.name));
 
     const store = new FileMcpOAuthStore(storePathFor(name));

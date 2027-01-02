@@ -27,6 +27,7 @@ import readline from 'node:readline';
 import { z } from 'zod';
 import type { CascadeConfig, CascadeRunOptions, CascadeRunResult, ConversationMessage, ProviderConfig } from '../../types.js';
 import { CASCADE_VERSION, OLLAMA_BASE_URL } from '../../constants.js';
+import { readConnection } from '../../mcp/directory.js';
 import { ConfigManager, hasUsableProvider } from '../../config/index.js';
 import { globalDir } from '../../config/project-state.js';
 import { Cascade } from '../../core/cascade.js';
@@ -46,6 +47,8 @@ const Body = z.object({
   model: z.enum(['cascade', 'cascade-fast', 'cascade-quality']),
   messages: z.array(z.object({ role: z.enum(['system', 'user', 'assistant']), content: z.string() })).min(1),
   cascade: EditorSettingsSchema.optional(),
+  // Only VS Code on this computer can request these. Never forwarded to /v1.
+  readApps: z.array(z.string().max(40)).max(10).optional(),
   /** Keys that the extension keeps. For a computer where nothing is set up. */
   providers: z.array(z.object({
     type: z.enum(['anthropic', 'openai', 'gemini', 'openrouter', 'openai-compatible']), apiKey: z.string().min(1), baseUrl: z.string().url().optional(),
@@ -135,6 +138,11 @@ export function editorConfig(config: CascadeConfig, body: EditorBody): CascadeCo
   // A search takes words to a search service, and with a project open they can be the user's code. So only where the extension says so.
   const web = asked.web_search ?? !asked.workspace;
   const { mcpServers: _servers, mcpTrusted: _trusted, remoteBrowser: _browser, ...tools } = config.tools;
+  const apps = (_servers ?? []).filter(s => {
+    const preset = readConnection(s.readOnlyPreset);
+    return preset && body.readApps?.includes(preset.id) && s.url === preset.url && s.oauthStore &&
+      !s.headers && !s.command && _trusted?.includes(s.name);
+  });
   const least = (a: number | undefined, b: number | undefined) => (a === undefined ? b : b === undefined ? a : Math.min(a, b));
   const day = least(config.budget?.dailyBudgetUsd, asked.max_cost_per_day_usd);
   const cost = least(config.budget?.maxCostPerRunUsd, asked.max_cost_usd) ?? USUAL_COST_USD;
@@ -149,6 +157,7 @@ export function editorConfig(config: CascadeConfig, body: EditorBody): CascadeCo
     ...(asked.extended_context ? { extendedContext: { enabled: true, maxMultiplier: 5 } } : {}),
     tools: {
       ...tools,
+      ...(apps.length ? { mcpServers: apps, mcpTrusted: apps.map(app => app.name) } : {}),
       ...(asked.web_search_service ? { webSearch: chosenSearch(asked.web_search_service) } : {}),
       shellAllowlist: [],
       browserEnabled: false,
@@ -316,7 +325,7 @@ export async function editorCommand(deps: EditorDeps = defaultEditorDeps()): Pro
         const providers = await usable(config, deps);
         const models = providers.length ? await deps.models({ ...config, providers }) : [];
         const kinds = new Set<string>(providers.map((p) => p.type));
-        say({ v: 1, t: 'models', models: models.filter((one) => kinds.has(one.provider)).map((one) => ({ id: `${one.provider}:${one.id}`, name: one.name })) });
+        say({ v: 1, t: 'models', models: models.filter((one) => kinds.has(one.provider)).map((one) => ({ id: one.provider === 'huggingface' && one.id.startsWith('huggingface:') ? one.id : `${one.provider}:${one.id}`, name: one.name })) });
       })());
       if (m.t === 'run') answer(runForEditor(m.body, deps, projects, stop.signal, (f) => { say({ v: 1, t: 'frame', frame: f }); }));
     });

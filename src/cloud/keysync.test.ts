@@ -426,3 +426,16 @@ describe('keysync — reporting a credential the sync discarded', () => {
     expect(cleanup).toMatchObject({ unusableCredentials: 0 });
   });
 });
+
+it('keeps Connections account handles, grants and read selections on this device after a push and pull', () => {
+  const issue = { name: 'issues', readOnlyPreset: 'gitlab-read', url: 'https://gitlab.com/api/v4/mcp', oauthStore: '/local/separate' };
+  const local = cfg({ providers: [{type:'huggingface',credentialSource:'hf-local:sample'}],
+    tools: { mcpServers: [issue], disabledTools: ['mcp__issues__get_issue'] } } as Partial<CascadeConfig>);
+  const bundle = gatherSyncBundle(local);
+  expect(JSON.stringify(bundle)).not.toMatch(/hf-local|issues|local\/separate/);
+  const restored = applySyncBundle({v:2, providers:[{ type:'huggingface',credentialSource:'hf-local:other' }],
+    mcpServers: [{ name:'issues', url:'https://example.org' }, { ...issue, name:'second' }], disabledTools: [] }, local);
+  expect(restored.providers).toEqual(local.providers);
+  expect(restored.tools.mcpServers).toEqual([issue]);
+  expect(restored.tools.disabledTools).toEqual(['mcp__issues__get_issue']);
+});

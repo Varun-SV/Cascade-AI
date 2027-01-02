@@ -31,6 +31,7 @@ import { onNotificationClick, turnOffNotifications } from './lib/notifications.j
 import EscalationModal from './chat/EscalationModal.js';
 import ContextApprovalDialog from './chat/ContextApprovalDialog.js';
 import KeyVault from './keys/KeyVault.js';
+import { useHuggingFace, withHuggingFace } from './lib/huggingface.js';
 import { takeCopilotReturn, useCopilot, withCopilot } from './lib/copilot.js';
 import { openRouterKeyFor } from '@cascade/openrouter';
 import { takeOpenRouterReturn, withOpenRouterKey } from './lib/openrouter.js';
@@ -86,8 +87,8 @@ export default function App({ user, config, onSignedOut }: Props) {
   const [listed, setListed] = useState(false);
   const [providers, setProviders] = useState<ProviderConfig[]>(() => loadKeys());
   const copilot = useCopilot(config?.copilot === true);
-  /** What a run may use: the keys, and the person's own Copilot plan. */
-  const runProviders = useMemo(() => withCopilot(providers, copilot), [providers, copilot.view, copilot.on]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hf = useHuggingFace(config?.huggingface === true, user.id);
+  const runProviders = useMemo(() => withHuggingFace(withCopilot(providers, copilot), hf), [providers, copilot.view, copilot.on, hf.account, hf.on, hf.offered]); // eslint-disable-line react-hooks/exhaustive-deps
   // loadKeys() migrates retired provider types out of the vault as a side
   // effect. Read the notice in the same initializer pass so it is captured
   // before any re-render clears it — a key vanishing without explanation
@@ -100,7 +101,10 @@ export default function App({ user, config, onSignedOut }: Props) {
   const [showVault, setShowVault] = useState(false);
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [showMemory, setShowMemory] = useState(false);
-  const [showConnectors, setShowConnectors] = useState(false);
+  const [showConnectors, setShowConnectors] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.has('mcp') || params.has('huggingface') || params.get('connections') === 'open';
+  });
   const [showSkills, setShowSkills] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showContinue, setShowContinue] = useState(false);
@@ -834,7 +838,10 @@ export default function App({ user, config, onSignedOut }: Props) {
           </Modal>
         )}
         {showMemory && <MemoryModal onClose={() => setShowMemory(false)} socket={socket} providers={providers} />}
-        {showConnectors && <ConnectorsModal onClose={() => setShowConnectors(false)} />}
+        {showConnectors && <ConnectorsModal accounts={{
+          hf, copilot, openRouter: providers.some(p => p.type === 'openrouter' && p.apiKey),
+          manageKeys: () => { setShowConnectors(false); setShowVault(true); },
+        }} onClose={() => setShowConnectors(false)} />}
         {showSpend && (
           <SpendReport
             onClose={() => setShowSpend(false)}

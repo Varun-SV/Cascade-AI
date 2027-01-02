@@ -9,6 +9,8 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { ToolDefinition } from '../types.js';
+import { RedactionLayer } from '../core/audit/redaction.js';
+import { checkReadConnection, type ReadConnection } from './directory.js';
 import { printable } from '../utils/printable.js';
 
 export interface McpServerConfig {
@@ -22,6 +24,8 @@ export interface McpServerConfig {
   headers?: Record<string, string>;
   /** Where this server's OAuth sign-in is kept (set by `cascade mcp connect`). */
   oauthStore?: string;
+  readOnlyPreset?: string;
+  readAccess?: () => boolean;
 }
 
 /** True when the config targets a remote (hosted) MCP server rather than a
@@ -87,6 +91,8 @@ export class McpClient {
     McpClient.activeProcessPids.clear();
   }
 
+  private readonly policy = new WeakMap<Client, ReadConnection>();
+  private readonly activeGrant = new WeakMap<Client, () => boolean>();
   private clients: Map<string, Client> = new Map();
   private transports: Map<string, Transport> = new Map();
   private tools: Map<string, McpTool> = new Map();
@@ -102,6 +108,8 @@ export class McpClient {
   }
 
   async connect(server: McpServerConfig, opts: { authProvider?: OAuthClientProvider } = {}): Promise<void> {
+    const preset = checkReadConnection(server.readOnlyPreset, server.url, server.command);
+    if (preset && server.readAccess && !server.readAccess()) throw new Error('App disconnected.');
     const remote = isRemoteMcpServer(server);
 
     // Connecting to an MCP server is the riskiest operation in the tool system:
@@ -139,6 +147,8 @@ export class McpClient {
       });
       await client.connect(transport);
     }
+    if (preset) this.policy.set(client, preset);
+    if (preset && server.readAccess) this.activeGrant.set(client, server.readAccess);
     this.clients.set(server.name, client);
     this.transports.set(server.name, transport);
 
@@ -152,8 +162,19 @@ export class McpClient {
     // Discover tools from this server. If another server already registered
     // a tool with the same bare name, emit a console warning but keep the
     // new key distinct (we namespace internally as `<server>::<tool>`).
-    const toolsResult = await client.listTools();
-    for (const tool of toolsResult.tools) {
+    const first = await client.listTools();
+    const advertised = [...first.tools];
+    // A large flat catalog (e.g. Jira v2) can span multiple pages.
+    let cursor = first.nextCursor;
+    const seen = new Set<string>();
+    while (preset && cursor && seen.size < 20 && !seen.has(cursor)) {
+      seen.add(cursor);
+      const page = await client.listTools({ cursor });
+      advertised.push(...page.tools);
+      cursor = page.nextCursor;
+    }
+    for (const tool of advertised) {
+      if (preset && !preset.tools.includes(tool.name)) continue;
       for (const existing of this.tools.values()) {
         if (existing.name === tool.name && existing.serverName !== server.name) {
           this.onWarn(
@@ -180,7 +201,10 @@ export class McpClient {
    */
   private async connectRemote(server: McpServerConfig, client: Client, authProvider?: OAuthClientProvider): Promise<Transport> {
     const url = new URL(server.url!);
-    const headers = server.headers && Object.keys(server.headers).length ? server.headers : undefined;
+    const preset = checkReadConnection(server.readOnlyPreset, server.url, server.command);
+    const headers = preset?.id === 'gitlab-read'
+      ? { ...server.headers, 'X-Gitlab-Enabled-Mcp-Server-Tools': preset.tools.join(',') }
+      : server.headers && Object.keys(server.headers).length ? server.headers : undefined;
     // An OAuth `authProvider` attaches (and auto-refreshes) the bearer token; a
     // static `headers` map is the token-paste path. They're mutually exclusive
     // in practice, but both may be passed to the transport harmlessly.
@@ -228,9 +252,16 @@ export class McpClient {
     const client = this.clients.get(serverName);
     if (!client) throw new Error(`MCP server not connected: ${serverName}`);
 
+    if (this.activeGrant.get(client)?.() === false) throw new Error('App disconnected. Start a new run.');
+    const preset = this.policy.get(client);
+    if (preset && (!preset.tools.includes(toolName) || !this.tools.has(`${serverName}::${toolName}`))) {
+      throw new Error('This read-only connection does not allow that tool.');
+    }
     const result = await client.callTool({ name: toolName, arguments: input });
     const content = result.content as Array<{ type: string; text?: string }>;
-    const text = content.map((c) => c.text ?? '').join('\n');
+    const raw = content.map((c) => c.text ?? '').join('\n');
+    // Sentry issue titles can include user details or pasted secrets.
+    const text = preset?.id === 'sentry-read' ? RedactionLayer.redact(raw) : raw;
     // MCP reports a tool's failure as a flag beside its content, in whatever
     // words the server chose. Joined as it was, a failed call read as a result
     // — to the model, and to the self-test grading claims against the record.

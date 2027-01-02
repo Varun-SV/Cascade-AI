@@ -61,6 +61,11 @@ export { sameCredentialEndpoint, credentialEndpointIdentity, hasDefaultEndpoint 
 export { sameAzureEndpoint } from './config/azure-endpoint.js';
 // ChatGPT plan usage (Sign in with ChatGPT). CLI and desktop only.
 export * from './auth/chatgpt/index.js';
+export {
+  beginHuggingFace, finishHuggingFace, HuggingFaceAccount, nativeHuggingFace, HF_NATIVE_CLIENT,
+  lendHuggingFace, connectHuggingFaceHere, type HuggingFaceGrant,
+} from './auth/huggingface.js';
+export { HuggingFaceProvider } from './providers/huggingface.js';
 // The person's own OpenRouter account.
 export { signInToOpenRouterHere, openRouterAccount, openRouterAccountLines, type OpenRouterAccount } from './auth/openrouter/index.js';
 // The person's own GitHub Copilot plan.
@@ -79,6 +84,8 @@ export { DashboardServer } from './dashboard/server.js';
 export { TaskScheduler } from './scheduler/index.js';
 export { HooksRunner } from './hooks/index.js';
 export { describeProvider, ProvidersWaitingError } from './config/held-providers.js';
+export { connectReadApp, clearReadGrant } from './mcp/connect-read.js';
+export { READ_CONNECTIONS, ATLASSIAN_V2, readConnection, checkReadConnection } from './mcp/directory.js';
 export { McpClient, describeMcpServer } from './mcp/client.js';
 export {
   McpOAuthProvider, connectMcpWithLoopbackOAuth, FileMcpOAuthStore, fileOAuthProvider,

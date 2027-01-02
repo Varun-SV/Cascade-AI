@@ -39,6 +39,7 @@ import {
 } from './commands/chatgpt.js';
 import { copilotSigninCommand, copilotSignoutCommand, copilotStatusCommand } from './commands/copilot.js';
 import { copilotClientId } from '../auth/copilot/index.js';
+import { connectionsCommand } from './commands/connections.js';
 import { openRouterSigninCommand, openRouterSignoutCommand, openRouterStatusCommand } from './commands/openrouter.js';
 import { telemetryCommand } from './commands/telemetry.js';
 import { askAboutHeldProviders, providersCommand } from './commands/providers.js';
@@ -467,6 +468,19 @@ sync
   .command('pull')
   .description('Download & apply your synced settings on this device')
   .action(async () => { await syncPullCommand(workspaceOrExit()); });
+
+program.command('connections [action] [name]')
+  .description('Search with list [query], connect or disconnect a provider, or check tools <app>')
+  .option('--json', 'Print the directory as JSON')
+  .option('--device', 'Use a device code for Hugging Face')
+  .action(async (action: string | undefined, name: string | undefined, options) =>
+    connectionsCommand(action ?? 'list', name, workspaceOrExit(), options));
+
+const huggingface = program.command('huggingface').description('Use a Hugging Face inference account on this computer');
+huggingface.command('signin').option('--device', 'Use a code on another device')
+  .action(async options => connectionsCommand('connect', 'huggingface', workspaceOrExit(), options));
+huggingface.command('signout').action(async () => connectionsCommand('disconnect', 'huggingface', workspaceOrExit()));
+huggingface.command('status').action(async () => connectionsCommand('status', 'huggingface', workspaceOrExit()));
 
 const mcp = program
   .command('mcp')

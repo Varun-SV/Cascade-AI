@@ -1269,6 +1269,35 @@ describe('the desktop window', () => {
     expect(backend.wasTold('DELETE project').at(-1)).toEqual({ folder: '/home/v/audio', ids: ['audio'] });
   }, 30_000);
 
+  it('searches Connections and signs in on this computer without passing a token to the window', async () => {
+    const w = await open();
+    await w.evaluate(() => {
+      const f = window as unknown as { calls: unknown[]; cascade: Record<string, unknown> };
+      f.cascade.connections = {
+        status: async () => ({ login: null, ready: false, busy: false }),
+        change: async (id: string, off: boolean) => {
+          f.calls.push(['connection', id, !!off]);
+          return { login: !off && id === 'huggingface' ? 'tester' : null, ready: !off && id === 'huggingface', busy: false, message: 'Done' };
+        },
+      };
+      f.cascade.mcp = { list: async () => ({ servers: [] }) };
+    });
+    await w.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = w.getByRole('dialog', { name: 'Settings' });
+    await settings.getByRole('button', { name: 'Connections', exact: true }).click();
+    const search = settings.getByRole('searchbox', { name: 'Search connections' });
+    await search.fill('gitlab');
+    await settings.getByRole('button', { name: 'Connect GitLab' }).click();
+    expect(await settings.getByText('Linear', { exact: true }).count()).toBe(0);
+    await search.fill('hugging');
+    await settings.getByRole('button', { name: 'Sign in with Hugging Face' }).click();
+    await settings.getByText('@tester', { exact: false }).waitFor();
+    await settings.getByRole('button', { name: 'Disconnect Hugging Face' }).click();
+    await settings.getByRole('button', { name: 'Sign in with Hugging Face' }).waitFor();
+    expect(await w.evaluate(() => (window as unknown as { calls: unknown[][] }).calls.filter(c => c[0] === 'connection')))
+      .toEqual([['connection','gitlab-read',false], ['connection','huggingface',false], ['connection','huggingface',true]]);
+  });
+
   it('gives every section of the settings all the height there is', async () => {
     const w = await open();
     await w.getByRole('button', { name: 'Settings', exact: true }).click();

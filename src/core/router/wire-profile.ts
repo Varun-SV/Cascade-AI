@@ -255,6 +255,7 @@ const PROFILES: Record<ProviderType, WireProfile> = {
   // and neither overrides convertMessages.
   azure: OPENAI,
   'openai-compatible': OPENAI,
+  huggingface: OPENAI,
   openrouter: OPENAI,
   ollama: OLLAMA,
   chatgpt: CHATGPT,

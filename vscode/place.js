@@ -85,6 +85,59 @@ function places(context, vscode, local, { idle, keys, update }) {
     terminal({ shellPath: found.command, shellArgs: [...found.args, ...picked.run] });
   }
 
+  async function connections() {
+    idle();
+    if (!onComputer()) {
+      const choice = await window.showQuickPick([
+        { label: 'Open Connections on cascadeai.in', detail: 'Manage accounts for web chat. Sidebar requests use your VS Code keys and keep project access read-only.', cloud: true },
+        { label: 'VS Code provider keys', detail: 'Used for requests from this extension.', keys: true },
+        { label: 'Where Cascade runs', detail: 'Choose this computer to manage local accounts.', where: true },
+      ], { title: 'Cascade AI · Connections · Cloud' });
+      if (choice?.cloud) return env.openExternal(Uri.parse('https://cascadeai.in/?connections=open'));
+      if (choice?.keys) return keys();
+      if (choice?.where) return choose();
+      return;
+    }
+    if (!local.program()) return getProgram({ state: 'missing' });
+    const status = await local.connections();
+    const enabled = context.globalState?.get('cascade.readApps') || [];
+    const items = [
+      ['huggingface', 'Hugging Face'], ['openrouter', 'OpenRouter'], ['chatgpt', 'ChatGPT plan'], ['copilot', 'GitHub Copilot'],
+      ['gitlab', 'GitLab', true], ['linear', 'Linear', true], ['notion', 'Notion', true], ['sentry', 'Sentry', true], ['atlassian', 'Atlassian · Jira & Confluence', true],
+    ].filter(([id]) => status.has(id)).map(([id, label, app]) => ({
+      id, label, app, description: status.get(id) ? 'configured' : '',
+      detail: app ? (status.get(id) && enabled.includes(id + '-read') ? 'Read only · enabled for local sidebar runs' : 'Read only · off in sidebar') : 'Model account on this computer',
+    }));
+    const picked = await window.showQuickPick([...items, { label: 'VS Code provider keys', keys: true }],
+      { title: 'Cascade AI · Connections · This computer', matchOnDetail: true, placeHolder: 'Search AI models and apps' });
+    if (!picked || picked.keys) return picked && keys();
+    if (!items.includes(picked)) return;
+    const actions = [{ label: status.get(picked.id) ? 'Reconnect' : 'Connect', action: 'connect' }];
+    if (status.get(picked.id)) {
+      if (picked.app) {
+        actions.push({ label: 'Check allowed tools', action: 'tools' });
+        actions.push({ label: enabled.includes(picked.id + '-read') ? 'Disable in local sidebar' : 'Enable in local sidebar', toggle: true });
+      }
+      actions.push({ label: 'Disconnect', action: 'disconnect' });
+    }
+    const action = await window.showQuickPick(actions, { title: 'Cascade AI · ' + picked.label });
+    if (!action || !actions.includes(action)) return;
+    const preset = picked.id + '-read';
+    if (action.toggle || (picked.app && enabled.includes(preset))) {
+      if (action.toggle && !enabled.includes(preset)) {
+        const answer = await window.showWarningMessage('Allow local sidebar runs to read ' + picked.label + '?', {
+          modal: true, detail: 'This applies to all projects. Search terms can include project content. App results may be sent to your selected model providers.',
+        }, 'Allow reads');
+        if (answer === 'Allow reads') await context.globalState.update('cascade.readApps', [...enabled, preset]);
+        return;
+      }
+      if (action.action !== 'tools') await context.globalState.update('cascade.readApps', enabled.filter(id => id !== preset));
+      if (action.toggle) return;
+    }
+    const found = local.program();
+    if (found && onComputer()) terminal({ shellPath: found.command, shellArgs: [...found.args, 'connections', action.action, picked.id] });
+  }
+
   async function use(to) {
     idle();
     await set(to);
@@ -115,7 +168,7 @@ function places(context, vscode, local, { idle, keys, update }) {
       (found.providers.length ? 'Set up: ' + namesOf(found.providers) + '.' : 'No AI provider is set up there yet.') + ' No model was called.');
   }
 
-  return { onComputer, state, set, use, choose, check };
+  return { onComputer, state, set, use, choose, check, connections };
 }
 
 module.exports = { places };

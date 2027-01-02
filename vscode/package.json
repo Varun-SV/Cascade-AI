@@ -75,6 +75,12 @@
         "icon": "$(server-environment)"
       },
       {
+        "command": "cascadeAi.connections",
+        "category": "Cascade AI",
+        "title": "Connections",
+        "icon": "$(plug)"
+      },
+      {
         "command": "cascadeAi.keys",
         "category": "Cascade AI",
         "title": "Provider Keys",

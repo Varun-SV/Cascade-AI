@@ -54,7 +54,7 @@ export async function discoverMcpTools(servers: McpServerConfig[], opts: { trust
     // happened to connect, and one failure would poison the rest.
     const client = new McpClient({ trustedServers: opts.trusted ?? [server.name] });
     try {
-      const authProvider = server.oauthStore ? fileOAuthProvider(server.oauthStore) : undefined;
+      const authProvider = server.oauthStore ? fileOAuthProvider(server.oauthStore, server) : undefined;
       const connect = () => client.connect(server, authProvider ? { authProvider } : {});
       // A run connecting to the same server can be refreshing its token at
       // this exact moment (see withOAuthStoreLock) — serialize on the store a

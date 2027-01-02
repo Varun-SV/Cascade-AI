@@ -107,3 +107,80 @@ describe('resolveRunMcpServers — concurrent refresh', () => {
     expect(second[0]?.headers?.Authorization).toMatch(/^Bearer access-/);
   });
 });
+
+it('keeps the read policy on the run, rejects a changed URL and drops a revoked account', async () => {
+  const store = fakeStore(expiredBlob());
+  const [row] = store.listEnabledMcpServerRows();
+  const read = { ...row!, connectorId: 'gitlab-read', url: 'https://gitlab.com/api/v4/mcp' };
+  store.listEnabledMcpServerRows = () => [read];
+  const run = () => resolveRunMcpServers(store as never, 'owner', SECRET);
+  expect(await run()).toMatchObject([{ readOnlyPreset: 'gitlab-read', name: 'notion' }]);
+  read.url = 'https://example.org/mcp';
+  expect(await run()).toEqual([]);
+  read.url = 'https://gitlab.com/api/v4/mcp';
+  store.getMcpServerOAuth = () => null;
+  expect(await run()).toEqual([]);
+});
+
+it('keeps active reads across a token refresh but stops them on reconnect, even to the same URL', async () => {
+  const { CloudStore } = await import('./db.js');
+  const store = new CloudStore(':memory:');
+  const clock = vi.spyOn(Date, 'now');
+  const now = Date.now();
+  try {
+    clock.mockReturnValue(now);
+    const { id: user } = store.upsertUser({ provider: 'dev', providerId: 'one', email: null, name: 'One', avatar: null });
+    const url = 'https://mcp.linear.app/mcp/readonly';
+    const { id } = store.addMcpServer({ userId: user, name: 'Linear', connectorId: 'linear-read', url, oauthJson: expiredBlob() });
+    const [run] = await resolveRunMcpServers(store, user, SECRET);
+    expect(run!.readAccess!()).toBe(true);
+    // Opening Tools in the last minute of a token's life triggers renewal.
+    clock.mockReturnValue(now + 3_550_000);
+    const [tools] = await resolveRunMcpServers(store, user, SECRET);
+    expect(tools!.headers!.Authorization).not.toBe(run!.headers!.Authorization);
+    expect(run!.readAccess!()).toBe(true);
+    expect(tools!.readAccess!()).toBe(true);
+    expect(store.reconnectMcpServer(id, user, 'linear-read', url, expiredBlob())).toBe(true);
+    expect(run!.readAccess!()).toBe(false);
+    expect(tools!.readAccess!()).toBe(false);
+    const [next] = await resolveRunMcpServers(store, user, SECRET);
+    expect(next!.readAccess!()).toBe(true);
+    store.setMcpServerEnabled(id, user, false);
+    store.setMcpServerEnabled(id, user, true);
+    expect(next!.readAccess!()).toBe(false);
+  } finally { clock.mockRestore(); store.close(); }
+});
+
+it('withdraws a live app on disconnect even if a worker already discovered its tools', async () => {
+  const { CloudStore } = await import('./db.js');
+  const store = new CloudStore(':memory:');
+  try {
+    const { id: user } = store.upsertUser({ provider: 'dev', providerId: 'one', email: null, name: 'One', avatar: null });
+    const { id } = store.addMcpServer({ userId: user, name: 'Linear', connectorId: 'linear-read',
+      url: 'https://mcp.linear.app/mcp/readonly', oauthJson: expiredBlob() });
+    const [row] = await resolveRunMcpServers(store, user, SECRET);
+    expect(row!.readAccess!()).toBe(true);
+    store.setMcpServerEnabled(id, user, false);
+    expect(row!.readAccess!()).toBe(false);
+    expect(await resolveRunMcpServers(store, user, SECRET)).toEqual([]);
+    store.deleteMcpServer(id, user);
+    expect(row!.readAccess!()).toBe(false);
+  } finally { store.close(); }
+});
+
+it('upgrades Jira in place without enabling a disabled tool or restoring a stale grant', async () => {
+  const { CloudStore } = await import('./db.js');
+  const store = new CloudStore(':memory:');
+  try {
+    const { id: user } = store.upsertUser({ provider: 'dev', providerId: 'one', email: null, name: 'One', avatar: null });
+    const { id } = store.addMcpServer({ userId: user, name: 'Jira', url: 'https://mcp.atlassian.com/v1/mcp', connectorId: 'atlassian', oauthJson: 'old' });
+    const url = 'https://mcp.atlassian.com/v2/mcp?tools=all';
+    store.setMcpToolEnabled(id, user, 'mcp__Jira__getJiraIssue', false);
+    store.setMcpServerEnabled(id, user, false);
+    expect(store.reconnectMcpServer(id, 'other', 'atlassian', url, 'new')).toBe(false);
+    expect(store.reconnectMcpServer(id, user, 'linear-read', url, 'new')).toBe(false);
+    expect(store.reconnectMcpServer(id, user, 'atlassian', url, 'new')).toBe(true);
+    expect(store.updateMcpServerOAuth(id, user, 'stale', 'old')).toBe(false);
+    expect(store.listMcpServers(user)).toMatchObject([{ id, url, enabled: false, disabledTools: ['mcp__Jira__getJiraIssue'] }]);
+  } finally { store.close(); }
+});

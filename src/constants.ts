@@ -933,6 +933,7 @@ export const PROVIDER_DISPLAY_NAMES: Record<ProviderType, string> = {
   gemini: 'Google Gemini',
   azure: 'Azure OpenAI',
   'openai-compatible': 'OpenAI-Compatible',
+  huggingface: 'Hugging Face',
   openrouter: 'OpenRouter',
   ollama: 'Ollama (Local)',
   chatgpt: 'ChatGPT plan',
