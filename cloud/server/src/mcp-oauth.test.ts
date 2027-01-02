@@ -122,6 +122,35 @@ it('keeps the read policy on the run, rejects a changed URL and drops a revoked 
   expect(await run()).toEqual([]);
 });
 
+it('keeps active reads across a token refresh but stops them on reconnect, even to the same URL', async () => {
+  const { CloudStore } = await import('./db.js');
+  const store = new CloudStore(':memory:');
+  const clock = vi.spyOn(Date, 'now');
+  const now = Date.now();
+  try {
+    clock.mockReturnValue(now);
+    const { id: user } = store.upsertUser({ provider: 'dev', providerId: 'one', email: null, name: 'One', avatar: null });
+    const url = 'https://mcp.linear.app/mcp/readonly';
+    const { id } = store.addMcpServer({ userId: user, name: 'Linear', connectorId: 'linear-read', url, oauthJson: expiredBlob() });
+    const [run] = await resolveRunMcpServers(store, user, SECRET);
+    expect(run!.readAccess!()).toBe(true);
+    // Opening Tools in the last minute of a token's life triggers renewal.
+    clock.mockReturnValue(now + 3_550_000);
+    const [tools] = await resolveRunMcpServers(store, user, SECRET);
+    expect(tools!.headers!.Authorization).not.toBe(run!.headers!.Authorization);
+    expect(run!.readAccess!()).toBe(true);
+    expect(tools!.readAccess!()).toBe(true);
+    expect(store.reconnectMcpServer(id, user, 'linear-read', url, expiredBlob())).toBe(true);
+    expect(run!.readAccess!()).toBe(false);
+    expect(tools!.readAccess!()).toBe(false);
+    const [next] = await resolveRunMcpServers(store, user, SECRET);
+    expect(next!.readAccess!()).toBe(true);
+    store.setMcpServerEnabled(id, user, false);
+    store.setMcpServerEnabled(id, user, true);
+    expect(next!.readAccess!()).toBe(false);
+  } finally { clock.mockRestore(); store.close(); }
+});
+
 it('withdraws a live app on disconnect even if a worker already discovered its tools', async () => {
   const { CloudStore } = await import('./db.js');
   const store = new CloudStore(':memory:');

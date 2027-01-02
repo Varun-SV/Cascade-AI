@@ -177,27 +177,26 @@ export async function resolveRunMcpServers(
     }
     if (row.oauth_json) {
       try {
-        const { accessToken, grant } = await withRowLock(row.id, async () => {
+        const accessToken = await withRowLock(row.id, async () => {
           // Re-read INSIDE the lock. `row` was captured before waiting, and a
           // refresh that finished while we waited has already persisted a newer
           // blob — refreshing again from the captured copy would present the
           // rotated-away token.
-          const current = store.getMcpServerOAuth(row.id, userId);
+          const current = store.getMcpServerOAuth(row.id, userId, row.grantVersion);
           if (!current) throw new Error('App disconnected.');
-          let grant = current;
           let blob = JSON.parse(decryptAtRest(current, secret)) as StoredMcpOAuth;
           const refreshed = await ensureFreshToken(blob);
           if (refreshed) {
             blob = refreshed;
-            grant = encryptAtRest(JSON.stringify(blob), secret);
-            if (!store.updateMcpServerOAuth(row.id, userId, grant, current)) {
+            const rotated = encryptAtRest(JSON.stringify(blob), secret);
+            if (!store.updateMcpServerOAuth(row.id, userId, rotated, current)) {
               throw new Error('App connection changed.');
             }
           }
-          return { accessToken: blob.tokens.access_token, grant };
+          return blob.tokens.access_token;
         });
         out.push({ id: row.id, name: row.name, url: row.url, ...(preset ? {
-          readOnlyPreset: preset.id, readAccess: () => store.hasEnabledMcpGrant(row.id, userId, grant),
+          readOnlyPreset: preset.id, readAccess: () => store.hasEnabledMcpGrant(row.id, userId, row.grantVersion),
         } : {}), headers: { Authorization: `Bearer ${accessToken}` } });
       } catch {
         // Undecodable or refresh failed — skip; the user can reconnect.
