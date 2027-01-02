@@ -1,8 +1,8 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { workService, type WorkService } from './catalog.js';
+import { WORK_SERVICES, workService, type WorkService } from './catalog.js';
 import { clientFor } from './oauth.js';
-import { WorkConsent, WORK_CALLBACK, workPage, type WorkResult } from './consent.js';
+import { catalogSummary, WorkConsent, WORK_CALLBACK, workPage, type WorkResult } from './consent.js';
 
 async function body(req: IncomingMessage) {
   if (!req.headers['content-type']?.startsWith('application/x-www-form-urlencoded')) return new URLSearchParams();
@@ -13,6 +13,11 @@ async function body(req: IncomingMessage) {
     if (data.length > 4096) throw new Error('Form too large.');
   }
   return new URLSearchParams(data);
+}
+
+/** Safe to send to renderers. Registration data stays on the host. */
+export function unregisteredWork(env: NodeJS.ProcessEnv = process.env): string[] {
+  return WORK_SERVICES.filter(s => !clientFor(s, env, true)).map(s => s.kind === 'model' ? s.id : s.id + '-read');
 }
 
 type Complete = Exclude<WorkResult, { page: unknown }>;
@@ -53,12 +58,12 @@ export async function startWorkHere(
           const form = await body(req);
           const key = form.get('choice') ?? '';
           if (!flow.matches(key)) { res.writeHead(400).end(); return; }
-          result = await flow.choose(key, form.get('other')?.trim() || form.get('item') || '');
+          result = await flow.choose(key, form.get('item') || '');
         } else { res.writeHead(400).end(); return; }
         if (done || Date.now() >= flow.flow.until) throw new Error('Expired.');
         if ('page' in result) { res.writeHead(200, result.page.headers).end(result.page.body); return; }
         const message = 'check' in result
-          ? 'Model catalog accessible. Found ' + result.check.count + ' entries on the first page. No generation was requested or credentials saved.'
+          ? 'Model catalog accessible. Found ' + catalogSummary(result.check)
           : 'Return to Cascade to check the connection.';
         const page = workPage(service.name + ' sign-in complete', '<p>' + message + ' You can close this tab.</p>');
         res.writeHead(200, page.headers).end(page.body);
@@ -85,6 +90,5 @@ export async function checkModelHere(id: string, open: (url: string) => void | P
   if (service?.kind !== 'model') throw new Error('Unknown model sign-in.');
   const result = await startWorkHere(service, open, signal);
   if (!('check' in result)) throw new Error('Model check failed.');
-  return service.name + ' · ' + result.check.target + ' · ' + result.check.count +
-    ' catalog entries on the first page. No generation or deployment test. No credentials saved.';
+  return service.name + ' · ' + result.check.target + ' · ' + catalogSummary(result.check);
 }

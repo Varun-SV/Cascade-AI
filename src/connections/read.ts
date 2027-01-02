@@ -64,13 +64,37 @@ export async function selectWorkFile(g: WorkGrant, id: string, ask: typeof fetch
   return selected(g, item);
 }
 
-export async function oneDriveChoices(g: WorkGrant, ask: typeof fetch = proxyFetch) {
+export type DriveFolder = { id?: string; name: string; cursor?: string };
+export type DriveChoice = { name: string; file: string } | { name: string; folder: DriveFolder };
+
+export async function oneDriveChoices(g: WorkGrant, folder: DriveFolder, ask: typeof fetch = proxyFetch) {
   if (g.service !== 'onedrive') throw unsupported();
-  const url = GRAPH + '/root/children?$select=id,name,file,folder,remoteItem,size,deleted,parentReference&$top=100';
-  const page = JSON.parse(await bounded(await ask(url, auth(g)))) as { value: Item[] };
-  return page.value.flatMap(item => {
-    try { return [selected(g, item)]; } catch { return []; }
-  });
+  const path = folder.id ? '/items/' + segment(folder.id) : '/root';
+  const query = new URLSearchParams({ '$select': 'id,name,file,folder,remoteItem,size,deleted,parentReference', '$top': '100' });
+  if (folder.cursor) query.set('$skiptoken', folder.cursor);
+  const url = GRAPH + path + '/children?' + query.toString();
+  const page = JSON.parse(await bounded(await ask(url, auth(g)))) as { value: Item[]; '@odata.nextLink'?: string };
+  const choices: DriveChoice[] = [];
+  if (folder.id || folder.cursor) choices.push({ name: 'Back to OneDrive', folder: { name: 'OneDrive' } });
+  for (const item of page.value) {
+    if (!item.id || !item.name || item.deleted || item.remoteItem) continue;
+    try {
+      if (item.folder && !item.file) {
+        segment(item.id);
+        choices.push({ name: 'Open folder · ' + item.name, folder: { id: item.id, name: item.name } });
+      } else {
+        const file = selected(g, item);
+        choices.push({ name: file.name, file: file.id });
+      }
+    } catch { /* unsupported file */ }
+  }
+  // Take only the opaque continuation token. Never send credentials to a returned URL.
+  if (page['@odata.nextLink']) {
+    const params = new URL(page['@odata.nextLink']).searchParams;
+    const cursor = params.get('$skiptoken') ?? params.get('$skipToken');
+    if (cursor && cursor.length <= 8192) choices.push({ name: 'Next page', folder: { ...folder, cursor } });
+  }
+  return choices;
 }
 
 async function fileText(g: WorkGrant, ask: typeof fetch) {

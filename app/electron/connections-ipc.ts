@@ -1,6 +1,7 @@
 import { app, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 
 interface ConnectionsCore {
+  unregisteredWork(): string[];
   nativeHuggingFace(): {
     view(): { login: string; ready: boolean } | null;
     disconnect(): Promise<boolean>;
@@ -26,7 +27,7 @@ export function registerConnectionsIpc(opts: {
   }
   function status() {
     const account = core().nativeHuggingFace().view();
-    return { login: account?.login ?? null, ready: !!account?.ready, busy: !!active };
+    return { login: account?.login ?? null, ready: !!account?.ready, busy: !!active, unregistered: core().unregisteredWork() };
   }
   ipcMain.handle('connections:status', event => { check(event); return status(); });
   ipcMain.handle('connections:cancel', event => { check(event); active?.abort(); });

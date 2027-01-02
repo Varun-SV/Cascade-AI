@@ -1,5 +1,5 @@
 import { WORK_SERVICES, workService } from '../../connections/catalog.js';
-import { checkModelHere } from '../../connections/native.js';
+import { checkModelHere, unregisteredWork } from '../../connections/native.js';
 import { openSystemBrowser } from '../../auth/chatgpt/index.js';
 import { copilotClientId } from '../../auth/copilot/index.js';
 import { connectHuggingFaceHere, nativeHuggingFace } from '../../auth/huggingface.js';
@@ -20,11 +20,13 @@ export function connectionRows(config: CascadeConfig, query = '') {
     ['openrouter', 'OpenRouter'], ['chatgpt', 'ChatGPT plan'], ['huggingface', 'Hugging Face'],
     ...(copilotClientId() ? [['copilot', 'GitHub Copilot']] : []),
   ].map(([id, name]) => ({ id: id!, name: name!, kind: 'AI model', configured: config.providers.some(p => p.type === id) }));
+  const unregistered = unregisteredWork();
   const checks = WORK_SERVICES.filter(s => s.kind === 'model').map(s => ({
-    id: s.id, name: s.name, kind: 'Model check', configured: false, description: s.description,
+    id: s.id, name: s.name, kind: 'Model check', configured: false, requiresRegistration: unregistered.includes(s.id), description: s.description,
   }));
   const apps = APP_CONNECTIONS.map(p => ({
     id: p.id.replace(/-read$/, ''), name: p.name, kind: 'Read only', description: p.description,
+    requiresRegistration: unregistered.includes(p.id),
     configured: !!config.tools.mcpServers?.some(s => s.readOnlyPreset === p.id && s.url === p.url),
   }));
   return [...ai, ...checks, ...apps].filter(row => JSON.stringify(row).toLowerCase().includes(query.trim().toLowerCase()));
@@ -32,7 +34,8 @@ export function connectionRows(config: CascadeConfig, query = '') {
 
 export function connectionsText(config: CascadeConfig, query = '') {
   const lines = connectionRows(config, query).map(r =>
-    (r.configured ? '✓ ' : '  ') + r.name.padEnd(18) + r.kind.padEnd(12) + r.id);
+    (r.configured ? '✓ ' : '  ') + r.name.padEnd(18) + r.kind.padEnd(12) + r.id +
+      ('requiresRegistration' in r && r.requiresRegistration ? ' · registration needed' : ''));
   if (config.tools.mcpServers?.some(s => legacyAtlassian(s.url))) lines.push('An older Atlassian connection is configured. Sign in to v2 and review your old server.');
   return ['Connections · This computer   ✓ configured', ...lines,
     'cascade connections connect <id>   |   disconnect <id>   |   tools <app>',
@@ -59,6 +62,9 @@ export async function huggingFaceAction(action: string, progress: Progress, devi
 
 export async function appAction(action: string, presetId: string, workspace: string, progress: Progress) {
   const model = workService(presetId.replace(/-read$/, ''));
+  if (action === 'connect' && unregisteredWork().includes(model?.kind === 'model' ? model.id : presetId)) {
+    throw new Error('Provider registration needed on this computer. See docs/work-connections.md.');
+  }
   if (model?.kind === 'model') {
     if (action !== 'connect') return 'This check does not store a sign-in. Run cascade connections connect ' + model.id + '.';
     progress(model.description + ' This check only lists models. It does not generate or save credentials.');

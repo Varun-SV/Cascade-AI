@@ -1157,7 +1157,7 @@ interface McpServerTools { server: string; tools: McpToolRow[]; error?: string }
 
 function ConnectionsPanel({ onKeys, onChanged }: { onKeys: () => void; onChanged: () => void }) {
   const [query, setQuery] = useState('');
-  const [account, setAccount] = useState<{ login: string | null; ready: boolean; busy: boolean }>();
+  const [account, setAccount] = useState<{ unregistered?: string[]; login: string | null; ready: boolean; busy: boolean }>();
   const [notice, inform] = useState('');
   const [pending, setPending] = useState('');
   const connections = window.cascade?.connections;
@@ -1215,7 +1215,9 @@ function ConnectionsPanel({ onKeys, onChanged }: { onKeys: () => void; onChanged
     {connections && checks.map(s => <section key={s.id} style={card}>
       <strong>{s.name} · sign-in pilot</strong>
       <p style={hint}>{s.description} This check lists models only. No generation or credentials saved.</p>
-      <button type="button" className="cx-btn" disabled={busy} onClick={() => void change(s.id)}>Check {s.name} access</button>
+      {account?.unregistered?.includes(s.id)
+        ? <p style={hint}>Provider registration needed on this computer.</p>
+        : <button type="button" className="cx-btn" disabled={busy} onClick={() => void change(s.id)}>Check {s.name} access</button>}
     </section>)}
     {showRouter && <OpenRouterSection />}
     {showPlan && <ChatGptPlanSection />}
@@ -1230,9 +1232,11 @@ function ConnectionsPanel({ onKeys, onChanged }: { onKeys: () => void; onChanged
           return <section key={app.id} style={card}>
             <strong>{app.name}</strong>
             <p style={{ ...hint, flex: 1 }}>{app.description}</p>
-            <button className="cx-btn" type="button" disabled={busy} onClick={() => void change(app.id)}>
-              {pending === app.id ? 'Connecting…' : saved ? 'Reconnect ' + app.name : 'Connect ' + app.name}
-            </button>
+            {account?.unregistered?.includes(app.id)
+              ? <p style={hint}>Provider registration needed on this computer.</p>
+              : <button className="cx-btn" type="button" disabled={busy} onClick={() => void change(app.id)}>
+                {pending === app.id ? 'Connecting…' : saved ? 'Reconnect ' + app.name : 'Connect ' + app.name}
+              </button>}
           </section>;
         })}
       </div>

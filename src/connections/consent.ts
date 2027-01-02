@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { proxyFetch } from '../utils/proxy.js';
 import { beginWork, finishWork, type WorkClient, type WorkGrant } from './oauth.js';
-import { oneDriveChoices, selectWorkFile } from './read.js';
+import { oneDriveChoices, selectWorkFile, type DriveChoice, type DriveFolder } from './read.js';
 import type { WorkService } from './catalog.js';
 
 export const WORK_CALLBACK = '/auth/work/callback';
@@ -17,8 +17,9 @@ export function workPage(title: string, content: string, nonce = random(), picke
     "style-src 'unsafe-inline'; script-src 'nonce-" + nonce + "'" + scripts +
     (picker ? '; frame-src https://docs.google.com https://drive.google.com https://accounts.google.com; ' +
       'connect-src https://*.googleapis.com https://*.google.com; img-src https://*.gstatic.com data:' : '');
+  // Same-origin form posts need an Origin header. Never forward the callback path or code.
   const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-    'Content-Security-Policy': policy, 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': policy, 'Referrer-Policy': 'origin', 'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY' };
   const body = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<title>Cascade AI · ' + html(title) + '</title><style>body{color-scheme:light dark;color:CanvasText;background:Canvas;' +
@@ -31,7 +32,7 @@ export function workPage(title: string, content: string, nonce = random(), picke
 
 // The Google Picker runs in a dedicated, non-cacheable callback document.
 // It gets a short-lived Drive token only. Never interpolate a refresh token or client secret.
-async function filePage(g: WorkGrant, c: WorkClient, key: string, ask: typeof fetch) {
+function filePage(g: WorkGrant, c: WorkClient, key: string, folder: DriveFolder, items: DriveChoice[]) {
   const nonce = random();
   const google = g.service === 'google-drive';
   let controls: string;
@@ -46,11 +47,10 @@ async function filePage(g: WorkGrant, c: WorkClient, key: string, ask: typeof fe
       'document.getElementById("item").value=data.docs[0].id;document.getElementById("choose").submit()}' +
       '}).build().setVisible(true)}})</script>';
   } else {
-    const items = await oneDriveChoices(g, ask);
-    controls = '<label>OneDrive root folder (first 100 items)<select name="item"><option value="">Choose a text file…</option>' +
-      items.map(item => '<option value="' + html(item.id) + '">' + html(item.name) + '</option>').join('') +
-      '</select></label><label>Or enter an item ID from your own drive<input name="other" maxlength="256"></label>' +
-      '<button>Connect selected file</button>';
+    controls = '<p><strong>' + html(folder.name) + '</strong></p><div style="display:grid;gap:.5rem">' +
+      items.map((item, i) => '<button name="item" style="text-align:left;overflow-wrap:anywhere" value="' +
+        i + '">' + ('file' in item ? 'Connect · ' : '') + html(item.name) + '</button>').join('') + '</div>';
+    if (!items.some(i => 'file' in i)) controls += '<p>No supported text files on this page.</p>';
   }
   const form = '<p>Select one UTF-8 text file' + (google ? ' or Google Doc' : '') +
     ' up to 256 KiB. During a run its contents may go to the models you use. Reconnect to change files.</p>' +
@@ -59,7 +59,12 @@ async function filePage(g: WorkGrant, c: WorkClient, key: string, ask: typeof fe
   return workPage('Choose one file', form, nonce, google);
 }
 
-export interface ModelCheck { count: number; target: string }
+export interface ModelCheck { count: number; target: string; examples: string[] }
+export function catalogSummary(result: ModelCheck): string {
+  const examples = result.examples.length ? ' · ' + result.examples.join(', ') : '';
+  return result.count + ' catalog entries on the first page' + examples +
+    '. No generation or deployment test. No credentials saved.';
+}
 async function checkModels(g: WorkGrant, ask: typeof fetch): Promise<ModelCheck> {
   const google = g.service === 'gemini-oauth';
   const headers: Record<string, string> = { Authorization: 'Bearer ' + g.access };
@@ -71,7 +76,12 @@ async function checkModels(g: WorkGrant, ask: typeof fetch): Promise<ModelCheck>
   const data = await result.json() as { models?: unknown[]; data?: unknown[] };
   const models = google ? data.models : data.data;
   if (!Array.isArray(models)) throw new Error('Could not list models.');
-  return { count: models.length, target: google ? g.project! : g.resource! + ' (configured deployment ' + g.deployment + ')' };
+  const examples = models.flatMap(item => {
+    if (!item || typeof item !== 'object') return [];
+    const label = google ? (item as { name?: unknown }).name : (item as { id?: unknown }).id;
+    return typeof label === 'string' && /^[a-z0-9_./:-]{1,120}$/i.test(label) ? [label] : [];
+  }).slice(0, 3);
+  return { count: models.length, examples, target: google ? g.project! : g.resource! + ' (configured deployment ' + g.deployment + ')' };
 }
 
 export type WorkResult = { page: WorkPage } | { grant: WorkGrant } | { check: ModelCheck };
@@ -79,7 +89,7 @@ export type WorkResult = { page: WorkPage } | { grant: WorkGrant } | { check: Mo
 /** Keep the file-selection capability separate from OAuth state, single-use and short-lived. */
 export class WorkConsent {
   readonly flow: ReturnType<typeof beginWork>;
-  private pending?: { key: string; grant: WorkGrant };
+  private pending?: { key: string; grant: WorkGrant; choices: DriveChoice[] };
   constructor(service: WorkService, client: WorkClient, redirect: string, private ask: typeof fetch = proxyFetch) {
     this.flow = beginWork(service, client, redirect);
   }
@@ -88,18 +98,29 @@ export class WorkConsent {
     const grant = await finishWork(this.flow, code, state, this.ask);
     if (this.flow.service.kind === 'model') return { check: await checkModels(grant, this.ask) };
     if (this.flow.service.kind === 'calendar') return { grant };
+    return this.show(grant, { name: 'OneDrive' });
+  }
+
+  private async show(grant: WorkGrant, folder: DriveFolder) {
     const key = random();
-    const page = await filePage(grant, this.flow.client, key, this.ask);
-    this.pending = { key, grant };
+    const choices = grant.service === 'onedrive' ? await oneDriveChoices(grant, folder, this.ask) : [];
+    const page = filePage(grant, this.flow.client, key, folder, choices);
+    this.pending = { key, grant, choices };
     return { page };
   }
 
   matches(choice: string) { return !!choice && this.pending?.key === choice; }
 
-  async choose(choice: string, item: string): Promise<{ grant: WorkGrant }> {
+  async choose(choice: string, item: string): Promise<{ grant: WorkGrant } | { page: WorkPage }> {
     if (!this.pending || !this.matches(choice) || Date.now() >= this.flow.until) throw new Error('Selection expired.');
-    const { grant } = this.pending;
+    const { grant, choices } = this.pending;
     this.pending = undefined;
+    if (grant.service === 'onedrive') {
+      const option = /^\d{1,3}$/.test(item) ? choices[Number(item)] : undefined;
+      if (!option) throw new Error('Invalid selection.');
+      if ('folder' in option) return this.show(grant, option.folder);
+      item = option.file;
+    }
     return { grant: { ...grant, file: await selectWorkFile(grant, item, this.ask) } };
   }
 }

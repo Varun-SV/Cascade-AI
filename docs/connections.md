@@ -2,6 +2,8 @@
 
 Choose **Settings → Connections** on desktop or the web. A model account answers questions. An app account lets a run look up information. You can disconnect either one independently. For example, connect a model and Linear, then ask Cascade to summarize one issue.
 
+For Google Drive, OneDrive, calendar availability, and the Gemini and Azure OpenAI sign-in checks, see [Google and Microsoft setup](work-connections.md).
+
 ## Where an account is used
 
 | Surface | Choose a connection | Where it applies |

@@ -254,8 +254,8 @@ declare global {
         syncPull(passphrase: string): Promise<{ ok: boolean; error?: string; empty?: boolean; applied?: boolean; skipped?: { removed: string[]; clearedPins: string[]; revokedCredentials?: number; unusableCredentials?: number } }>;
       };
       connections?: {
-        status(): Promise<{ login: string | null; ready: boolean; busy: boolean }>;
-        change(id: string, disconnect?: boolean): Promise<{ login: string | null; ready: boolean; busy: boolean; message: string }>;
+        status(): Promise<{ login: string | null; ready: boolean; busy: boolean; unregistered?: string[] }>;
+        change(id: string, disconnect?: boolean): Promise<{ unregistered?: string[]; login: string | null; ready: boolean; busy: boolean; message: string }>;
         cancel(): Promise<void>;
       };
       mcp?: {

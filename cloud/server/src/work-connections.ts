@@ -1,7 +1,7 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import {
-  WORK_SERVICES, WORK_CALLBACK, workApp, workService, clientFor, WorkConsent, workPage,
+  WORK_SERVICES, WORK_CALLBACK, catalogSummary, workApp, workService, clientFor, WorkConsent, workPage,
   type WorkService,
 } from '#cascade-ai';
 import { type AuthedRequest, parseCookies, sessionMiddleware } from './auth/session.js';
@@ -73,7 +73,7 @@ export function registerWorkConnections(app: express.Express, env: CloudEnv, sto
       (post ? req.headers.origin !== base.origin : f.consent.flow.used)) { fail(); return; }
     try {
       if (req.query.error) throw new Error('Declined.');
-      const result = post ? await f.consent.choose(choice, field(req.body?.other).trim() || field(req.body?.item))
+      const result = post ? await f.consent.choose(choice, field(req.body?.item))
         : await f.consent.callback(field(req.query.code), state);
       if (flows.get(state) !== f || Date.now() >= f.consent.flow.until) { fail(); return; }
       if ('page' in result) { res.set(result.page.headers).send(result.page.body); return; }
@@ -81,8 +81,7 @@ export function registerWorkConnections(app: express.Express, env: CloudEnv, sto
       res.clearCookie(cookie, options);
       if ('check' in result) {
         const page = workPage(f.consent.flow.service.name + ' model catalog accessible',
-          '<p>Found ' + result.check.count + ' entries on the first page. No generation or deployment test. ' +
-          'No credentials saved.</p><a href="/?connections=open">Return to Connections</a>');
+          '<p>Found ' + catalogSummary(result.check) + '</p><a href="/?connections=open">Return to Connections</a>');
         res.set(page.headers).send(page.body); return;
       }
       const id = result.grant.service + '-read';
