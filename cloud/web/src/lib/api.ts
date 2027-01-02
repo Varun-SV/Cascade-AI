@@ -414,7 +414,17 @@ export function uploadUrl(id: string): string {
 
 // ── Remote MCP servers & connectors ──
 
+export interface ModelCheck { id: string; name: string; description: string; enabled: boolean }
+
+export function startModelCheck(service: string): Promise<{ authorizeUrl: string }> {
+  return json(fetch('/api/work/models', {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ service }),
+  }));
+}
+
 export interface ConnectorEntry {
+  requiresRegistration?: boolean;
   id: string;
   name: string;
   description: string;
@@ -455,7 +465,7 @@ export interface McpToolEntry {
   description: string;
 }
 
-export function fetchConnectors(): Promise<{ connectors: ConnectorEntry[] }> {
+export function fetchConnectors(): Promise<{ connectors: ConnectorEntry[]; modelChecks?: ModelCheck[] }> {
   return json(fetch('/api/mcp/connectors', { credentials: 'include' }));
 }
 

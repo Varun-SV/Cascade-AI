@@ -26,11 +26,14 @@ export interface WorkGrant {
 }
 const random = () => randomBytes(32).toString('base64url');
 const again = () => new Error('Reconnect this account in Connections.');
-export function clientFor(s: WorkService, env: Record<string, string | undefined>, native: boolean): WorkClient | undefined {
+export function clientFor(s: WorkService, env: Record<string, unknown>, native: boolean): WorkClient | undefined {
   const group = s.id === 'gemini-oauth' ? 'GEMINI' : s.id === 'azure-openai' ? 'AZURE_OPENAI'
     : s.brand === 'Google' ? 'GOOGLE' : 'MICROSOFT';
   const prefix = (native ? 'CASCADE_' : '') + 'CONNECT_' + group + '_';
-  const get = (suffix: string) => env[prefix + suffix]?.trim() || undefined;
+  const get = (suffix: string) => {
+    const raw = env[prefix + suffix];
+    return typeof raw === 'string' ? raw.trim() || undefined : undefined;
+  };
   const id = get('CLIENT_ID');
   const secret = native && s.brand === 'Microsoft' ? undefined : get('CLIENT_SECRET');
   if (!id || (!native && !secret)) return;
@@ -71,10 +74,10 @@ export function beginWork(s: WorkService, c: WorkClient, redirect: string) {
   const params = new URLSearchParams({
     client_id: c.id, redirect_uri: redirect, response_type: 'code', state,
     code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
-    scope: s.scope + (s.brand === 'Microsoft' ? ' offline_access' : ''),
+    scope: s.scope + (s.brand === 'Microsoft' && s.kind !== 'model' ? ' offline_access' : ''),
     prompt: s.brand === 'Google' ? 'consent select_account' : 'select_account',
   });
-  if (s.brand === 'Google') params.set('access_type', 'offline');
+  if (s.brand === 'Google' && s.kind !== 'model') params.set('access_type', 'offline');
   return { service: s, client: c, verifier, redirect, state, until: Date.now() + 600_000,
     url: endpoints(s, c).authorize + '?' + params.toString(), used: false };
 }

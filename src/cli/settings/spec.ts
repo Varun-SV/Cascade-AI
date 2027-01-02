@@ -14,7 +14,8 @@ import { listThemes, resolveThemeName } from '../themes/index.js';
 import { COMMANDS_MODES } from '../../tools/jail/unsandboxed.js';
 import { normalizeProxySettings } from '../../utils/proxy.js';
 import { RUN_DEPTHS, depthForTier, parseDepth, tierForDepth } from '../../core/depth.js';
-import { READ_CONNECTIONS } from '../../mcp/directory.js';
+import { WORK_SERVICES } from '../../connections/catalog.js';
+import { APP_CONNECTIONS } from '../../mcp/directory.js';
 import { copilotClientId } from '../../auth/copilot/index.js';
 import { setEndpointProvider, type EndpointInput, type EndpointProvider } from './endpoint-provider.js';
 
@@ -134,7 +135,11 @@ export const SETTINGS: SettingItem[] = [
   { id: 'huggingface', section: 'connections', label: 'Hugging Face · sign in', help: 'Inference can incur charges. Opens a browser. Over SSH use cascade huggingface signin --device.', kind: 'action', action: 'huggingface-signin' },
   { id: 'huggingface-status', section: 'connections', label: 'Hugging Face · status', help: 'Check the account on this computer.', kind: 'action', action: 'huggingface-status' },
   { id: 'huggingface-signout', section: 'connections', label: 'Hugging Face · disconnect', help: 'Remove the sign-in from this computer.', kind: 'action', action: 'huggingface-signout' },
-  ...READ_CONNECTIONS.flatMap((app): SettingItem[] => [
+  ...WORK_SERVICES.filter(s => s.kind === 'model').map((s): SettingItem => ({
+    id: s.id, section: 'connections', label: s.name + ' · check sign-in', kind: 'action', action: 'app-connect',
+    help: s.description + ' Lists models only. No generation or credentials saved.',
+  })),
+  ...APP_CONNECTIONS.flatMap((app): SettingItem[] => [
     { id: app.id, section: 'connections', label: app.name + ' · connect read only', help: app.description, kind: 'action', action: 'app-connect' },
     { id: app.id + '-disconnect', section: 'connections', label: app.name + ' · disconnect', help: 'Remove this app from this workspace.', kind: 'action', action: 'app-disconnect' },
   ]),

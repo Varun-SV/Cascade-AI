@@ -3,7 +3,7 @@ import { Plug, Trash2, Plus, GitBranch, Hash, Globe, ShieldCheck, Loader2, Exter
 import ModelConnections, { type ModelAccounts } from '../keys/ModelConnections.js';
 import Modal from './Modal.js';
 import {
-  fetchConnectors, fetchMcpServers, addMcpServer, setMcpServerEnabled, deleteMcpServer, startMcpOAuth,
+  type ModelCheck, fetchConnectors, fetchMcpServers, addMcpServer, setMcpServerEnabled, deleteMcpServer, startMcpOAuth,
   fetchMcpServerTools, setMcpToolEnabled, type McpToolEntry,
   startBrokerConnect, type ConnectorEntry, type McpServer,
 } from '../lib/api.js';
@@ -46,6 +46,7 @@ function ConnectorIcon({ id, color, name }: { id: string | null; color?: string;
 }
 
 export default function ConnectorsModal({ onClose, accounts }: { onClose: () => void; accounts?: ModelAccounts }) {
+  const [checks, setChecks] = useState<ModelCheck[]>([]);
   const [connectors, setConnectors] = useState<ConnectorEntry[]>([]);
   const [servers, setServers] = useState<McpServer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,7 +77,7 @@ export default function ConnectorsModal({ onClose, accounts }: { onClose: () => 
   }
 
   useEffect(() => {
-    Promise.all([fetchConnectors().then((r) => setConnectors(r.connectors)).catch(() => setError('Could not load the app directory.')), refresh()])
+    Promise.all([fetchConnectors().then((r) => { setConnectors(r.connectors); setChecks(r.modelChecks ?? []); }).catch(() => setError('Could not load the app directory.')), refresh()])
       .finally(() => setLoading(false));
     // Returning from an OAuth connect (top-level redirect back to the app).
     const params = new URLSearchParams(window.location.search);
@@ -284,7 +285,7 @@ export default function ConnectorsModal({ onClose, accounts }: { onClose: () => 
             placeholder="Search AI models and apps…" type="search"
             className="w-full rounded-lg border border-elev/10 bg-elev/[0.06] py-2 pl-9 pr-3 text-sm text-ink-100 focus:border-accent-500" />
         </div>
-        {accounts && !adding && <ModelConnections accounts={accounts} query={query} />}
+        {accounts && !adding && <ModelConnections accounts={accounts} query={query} checks={checks} />}
         <div>
           <h2 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-400">Apps &amp; tools · Cloud</h2>
           <p className="text-xs leading-relaxed text-ink-400">Enabled apps can share results with the models used for your runs.
@@ -490,7 +491,7 @@ export default function ConnectorsModal({ onClose, accounts }: { onClose: () => 
                         key={c.id}
                         type="button"
                         onClick={() => pickConnector(c)}
-                        disabled={!!connectingId}
+                        disabled={!!connectingId || c.requiresRegistration}
                         className="flex items-start gap-2.5 rounded-xl border border-elev/10 bg-elev/[0.04] p-3 text-left transition-colors hover:border-accent-500/30 hover:bg-accent-500/[0.05] disabled:opacity-60"
                       >
                         {connectingId === c.id
@@ -502,7 +503,8 @@ export default function ConnectorsModal({ onClose, accounts }: { onClose: () => 
                             {configuredConnectorIds.has(c.id) && (
                               <span className="rounded bg-ink-700/60 px-1 py-px text-[9px] text-ink-300">added</span>
                             )}
-                            {oneClick && (
+                            {c.requiresRegistration && <span className="text-xs text-ink-300">Registration needed</span>}
+                            {oneClick && !c.requiresRegistration && (
                               <span className="inline-flex items-center gap-0.5 rounded bg-accent-500/12 px-1 py-px text-[9px] font-medium text-accent-300">
                                 <Zap size={8} /> 1-click
                               </span>

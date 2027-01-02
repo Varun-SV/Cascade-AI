@@ -13,7 +13,8 @@ import { setThemePreference } from '../theme/useTheme.js';
 import { RelaySettingsPanel } from './RelaySettingsPanel.js';
 import { WorkspaceSettingsPanel } from './WorkspaceSettingsPanel.js';
 import { UpdatesPanel } from './UpdatesPanel.js';
-import { READ_CONNECTIONS, legacyAtlassian } from '../../../src/mcp/directory.js';
+import { WORK_SERVICES } from '../../../src/connections/catalog.js';
+import { APP_CONNECTIONS, legacyAtlassian } from '../../../src/mcp/directory.js';
 import { ChatGptPlanSection } from '../components/ChatGptPlan.js';
 import { CopilotPlanSection } from '../components/CopilotPlan.js';
 import { OpenRouterSection } from '../components/OpenRouterAccount.js';
@@ -1172,7 +1173,8 @@ function ConnectionsPanel({ onKeys, onChanged }: { onKeys: () => void; onChanged
     return () => clearInterval(timer);
   }, [connections, pending, account?.busy]);
   const matches = (label: string) => label.toLowerCase().includes(query.trim().toLowerCase());
-  const apps = READ_CONNECTIONS.filter(app => matches(app.name + ' ' + app.description));
+  const checks = WORK_SERVICES.filter(s => s.kind === 'model' && matches(s.name + ' ' + s.brand + ' ' + s.description));
+  const apps = APP_CONNECTIONS.filter(app => matches(app.name + ' ' + app.description));
   const showHF = !!connections && matches('Hugging Face huggingface inference');
   const showPlan = matches('ChatGPT plan Codex');
   const showRouter = matches('OpenRouter Open Router');
@@ -1201,7 +1203,7 @@ function ConnectionsPanel({ onKeys, onChanged }: { onKeys: () => void; onChanged
       onInput={e => e.stopPropagation()} onChange={e => setQuery(e.target.value)}
       style={{ width: '100%', boxSizing: 'border-box', background: 'var(--bg-raised)', border: '1px solid var(--border)', padding: '10px 12px', borderRadius: 8, color: 'var(--text)' }} />
     {(notice || busy) && <div role="status" style={hint}>{notice || 'Sign-in in progress.'} {busy && <button type="button" className="cx-btn" onClick={() => void connections?.cancel()}>Cancel sign-in</button>}</div>}
-    {(showHF || showRouter || showPlan || showCopilot || showKeys) && <h3 style={heading}>AI models · This computer</h3>}
+    {(showHF || showRouter || showPlan || showCopilot || showKeys || checks.length > 0) && <h3 style={heading}>AI models · This computer</h3>}
     {showHF && <section style={card}>
       <strong>Hugging Face {account?.login && <span style={hint}>· @{account.login}</span>}</strong>
       <p style={hint}>Prompts and tool results go to Hugging Face and its inference providers. Usage can cost money on your account.</p>
@@ -1210,6 +1212,11 @@ function ConnectionsPanel({ onKeys, onChanged }: { onKeys: () => void; onChanged
         {account?.login && <button type="button" className="cx-btn" disabled={busy} onClick={() => void change('huggingface', true)}>Disconnect Hugging Face</button>}
       </div>
     </section>}
+    {connections && checks.map(s => <section key={s.id} style={card}>
+      <strong>{s.name} · sign-in pilot</strong>
+      <p style={hint}>{s.description} This check lists models only. No generation or credentials saved.</p>
+      <button type="button" className="cx-btn" disabled={busy} onClick={() => void change(s.id)}>Check {s.name} access</button>
+    </section>)}
     {showRouter && <OpenRouterSection />}
     {showPlan && <ChatGptPlanSection />}
     {showCopilot && <CopilotPlanSection />}

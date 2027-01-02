@@ -6,6 +6,7 @@ interface ConnectionsCore {
     disconnect(): Promise<boolean>;
   };
   connectHuggingFaceHere(opts: { open: (url: string) => Promise<void>; signal: AbortSignal }): Promise<string>;
+  checkModelHere(id: string, open: (url: string) => Promise<void>, signal: AbortSignal): Promise<string>;
   connectReadApp(cfg: unknown, id: string, directory: string, open: (url: string) => Promise<void>,
     save: () => Promise<void>, signal: AbortSignal): Promise<string>;
 }
@@ -43,7 +44,9 @@ export function registerConnectionsIpc(opts: {
     };
     let message: string;
     try {
-      if (id === 'huggingface') {
+      if (id === 'gemini-oauth' || id === 'azure-openai') {
+        message = await core().checkModelHere(id, open, controller.signal);
+      } else if (id === 'huggingface') {
         if (disconnect === true) {
           message = await core().nativeHuggingFace().disconnect()
             ? 'Hugging Face disconnected.' : 'Disconnected here. Revoke access at Hugging Face too.';
@@ -61,8 +64,10 @@ export function registerConnectionsIpc(opts: {
         }, controller.signal);
         message = 'Sign-in saved. Check tools to see which reads this app allows.';
       }
-    } catch {
-      message = controller.signal.aborted ? 'Sign-in cancelled.' : 'Could not complete the request. Check your account and app permissions, then try again.';
+    } catch (err) {
+      message = err instanceof Error && err.message.endsWith('needs registration on this computer. See docs/work-connections.md.')
+        ? 'This pilot needs provider registration on this computer. See docs/work-connections.md.'
+        : controller.signal.aborted ? 'Sign-in cancelled.' : 'Could not complete the request. Check your account and app permissions, then try again.';
     } finally { active = undefined; }
     return { ...status(), message };
   });

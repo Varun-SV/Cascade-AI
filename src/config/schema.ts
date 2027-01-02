@@ -55,6 +55,7 @@ export const McpServerConfigSchema = z
     // Path to this server's OAuth token store (set by `cascade mcp connect`).
     oauthStore: z.string().optional(),
     readOnlyPreset: z.string().min(1).optional(),
+    workGrant: z.custom<() => Promise<import('../connections/oauth.js').WorkGrant>>((v) => typeof v === 'function').optional(),
     readAccess: z.custom<() => boolean>((v) => typeof v === 'function').optional(),
   })
   .refine((s) => !!s.command || !!s.url, {

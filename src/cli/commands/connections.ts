@@ -1,10 +1,12 @@
+import { WORK_SERVICES, workService } from '../../connections/catalog.js';
+import { checkModelHere } from '../../connections/native.js';
 import { openSystemBrowser } from '../../auth/chatgpt/index.js';
 import { copilotClientId } from '../../auth/copilot/index.js';
 import { connectHuggingFaceHere, nativeHuggingFace } from '../../auth/huggingface.js';
 import { ConfigManager } from '../../config/index.js';
 import { globalDir } from '../../config/project-state.js';
 import { connectReadApp, removeReadApp } from '../../mcp/connect-read.js';
-import { READ_CONNECTIONS, legacyAtlassian, readConnection } from '../../mcp/directory.js';
+import { APP_CONNECTIONS, legacyAtlassian, readConnection } from '../../mcp/directory.js';
 import { discoverMcpTools } from '../../mcp/discover.js';
 import type { CascadeConfig } from '../../types.js';
 import { printable } from '../../utils/printable.js';
@@ -18,11 +20,14 @@ export function connectionRows(config: CascadeConfig, query = '') {
     ['openrouter', 'OpenRouter'], ['chatgpt', 'ChatGPT plan'], ['huggingface', 'Hugging Face'],
     ...(copilotClientId() ? [['copilot', 'GitHub Copilot']] : []),
   ].map(([id, name]) => ({ id: id!, name: name!, kind: 'AI model', configured: config.providers.some(p => p.type === id) }));
-  const apps = READ_CONNECTIONS.map(p => ({
+  const checks = WORK_SERVICES.filter(s => s.kind === 'model').map(s => ({
+    id: s.id, name: s.name, kind: 'Model check', configured: false, description: s.description,
+  }));
+  const apps = APP_CONNECTIONS.map(p => ({
     id: p.id.replace(/-read$/, ''), name: p.name, kind: 'Read only', description: p.description,
     configured: !!config.tools.mcpServers?.some(s => s.readOnlyPreset === p.id && s.url === p.url),
   }));
-  return [...ai, ...apps].filter(row => JSON.stringify(row).toLowerCase().includes(query.trim().toLowerCase()));
+  return [...ai, ...checks, ...apps].filter(row => JSON.stringify(row).toLowerCase().includes(query.trim().toLowerCase()));
 }
 
 export function connectionsText(config: CascadeConfig, query = '') {
@@ -53,6 +58,15 @@ export async function huggingFaceAction(action: string, progress: Progress, devi
 }
 
 export async function appAction(action: string, presetId: string, workspace: string, progress: Progress) {
+  const model = workService(presetId.replace(/-read$/, ''));
+  if (model?.kind === 'model') {
+    if (action !== 'connect') return 'This check does not store a sign-in. Run cascade connections connect ' + model.id + '.';
+    progress(model.description + ' This check only lists models. It does not generate or save credentials.');
+    return checkModelHere(model.id, url => {
+      progress('Continue in your browser. If it does not open, visit ' + url);
+      openSystemBrowser(url);
+    });
+  }
   const p = readConnection(presetId);
   if (!p) throw new Error('Unknown app. Run cascade connections list.');
   const cm = new ConfigManager(workspace);

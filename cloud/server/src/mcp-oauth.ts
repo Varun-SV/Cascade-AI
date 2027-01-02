@@ -10,6 +10,7 @@
 
 import { randomBytes } from 'node:crypto';
 import {
+  clientFor, renewWork, workApp, type WorkGrant,
   readConnection, McpOAuthProvider, beginMcpOAuth, completeMcpOAuth, discoverMcpAuthServer, refreshMcpToken,
 } from '#cascade-ai';
 import type { McpOAuthState, McpOAuthStore, OAuthTokens, OAuthClientInformationMixed } from '#cascade-ai';
@@ -158,16 +159,21 @@ function withRowLock<T>(rowId: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+interface RunServer {
+  id: string; name: string; url: string; readOnlyPreset?: string; readAccess?: () => boolean;
+  headers?: Record<string, string>; workGrant?: () => Promise<WorkGrant>;
+}
+
 /**
  * Resolve a user's enabled MCP servers into `{ name, url, headers }` for a run.
  * OAuth servers get a fresh Bearer token — refreshed and re-persisted when near
  * expiry — so runs never send a stale token.
  */
 export async function resolveRunMcpServers(
-  store: CloudStore, userId: string, secret: string,
-): Promise<Array<{ id: string; name: string; url: string; readOnlyPreset?: string; readAccess?: () => boolean; headers?: Record<string, string> }>> {
+  store: CloudStore, userId: string, secret: string, env: Record<string, unknown> = process.env,
+): Promise<RunServer[]> {
   const rows = store.listEnabledMcpServerRows(userId);
-  const out: Array<{ id: string; name: string; url: string; readOnlyPreset?: string; readAccess?: () => boolean; headers?: Record<string, string> }> = [];
+  const out: RunServer[] = [];
   for (const row of rows) {
     const preset = readConnection(row.connectorId);
     if (row.connectorId?.endsWith('-read') && (!preset || row.url !== preset.url || !row.oauth_json || row.headers_json)) continue;
@@ -176,6 +182,28 @@ export async function resolveRunMcpServers(
       continue;
     }
     if (row.oauth_json) {
+      const app = workApp(preset?.id);
+      if (app && preset) {
+        const client = clientFor(app, env, false);
+        if (!client) continue;
+        const context = JSON.stringify([userId, preset.id]);
+        const readAccess = () => store.hasEnabledMcpGrant(row.id, userId, row.grantVersion);
+        out.push({ id: row.id, name: row.name, url: app.url, readOnlyPreset: preset.id, readAccess,
+          workGrant: () => withRowLock(row.id, async () => {
+            const blob = store.getMcpServerOAuth(row.id, userId, row.grantVersion);
+            if (!blob) throw new Error('App disconnected.');
+            const current = JSON.parse(decryptAtRest(blob, secret, 'cascade-work-v1', context)) as WorkGrant;
+            if (current.service !== app.id) throw new Error('App changed.');
+            const next = await renewWork(current, client);
+            if (current !== next) {
+              const rotated = encryptAtRest(JSON.stringify(next), secret, 'cascade-work-v1', context);
+              if (!readAccess() || !store.updateMcpServerOAuth(row.id, userId, rotated, blob)) throw new Error('App changed.');
+            }
+            return next;
+          }),
+        });
+        continue;
+      }
       try {
         const accessToken = await withRowLock(row.id, async () => {
           // Re-read INSIDE the lock. `row` was captured before waiting, and a

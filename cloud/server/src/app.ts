@@ -10,7 +10,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AZURE_BASE_MODELS, discoverMcpTools } from '#cascade-ai';
+import { registerWorkConnections } from './work-connections.js';
+import { AZURE_BASE_MODELS, discoverMcpTools, workApp } from '#cascade-ai';
 import type { CloudEnv } from './env.js';
 import type { CloudStore, OAuthProvider } from './db.js';
 import {
@@ -967,11 +968,14 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   // The catalog is static presets; the servers are per-user, with auth headers
   // stored server-side and never returned. Adding validates the URL (https +
   // no private/loopback hosts) so the hosted server can't be used for SSRF.
+  const workConnections = registerWorkConnections(app, env, store);
   app.get('/api/mcp/connectors', sessionMiddleware(env.SESSION_SECRET, false), (_req: AuthedRequest, res) => {
     // Flag connectors whose broker OAuth app is configured, so the UI can offer a
     // one-click "Connect" (our own app) for providers that can't self-register.
     const brokered = new Set(brokeredConnectorIds(env));
-    res.json({ connectors: connectorCatalog().map((c) => ({ ...c, broker: brokered.has(c.id) })) });
+    res.json({ connectors: connectorCatalog().map((c) => ({
+      ...c, broker: brokered.has(c.id), ...workConnections.availability(c.id),
+    })), modelChecks: workConnections.models });
   });
 
   app.get('/api/mcp/servers', sessionMiddleware(env.SESSION_SECRET), (req: AuthedRequest, res) => {
@@ -1049,7 +1053,7 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       // Reuse the run-wiring resolver so an OAuth server's token is refreshed
       // and injected the same way it would be for a real run — otherwise
       // discovery would 401 on exactly the connectors this feature is for.
-      const wired = await resolveRunMcpServers(store, userId, env.SESSION_SECRET);
+      const wired = await resolveRunMcpServers(store, userId, env.SESSION_SECRET, env);
       // By id, never by display name. Two connections can legitimately share a
       // name — the same connector added twice for two accounts — and matching
       // on the name would discover the FIRST one's tools using the FIRST one's
@@ -1100,6 +1104,8 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
     const valid = validateRemoteMcpUrl(rawUrl);
     if (!valid.ok) { res.status(400).json({ error: valid.reason }); return; }
     try {
+      const service = workApp(connectorId);
+      if (service) { workConnections.start(req, res, service, name, reconnectId); return; }
       const started = await mcpOAuthFlows.start({ reconnectId, serverUrl: valid.url, name, connectorId, userId, redirectUrl: mcpCallbackUrl });
       // null → the server doesn't advertise OAuth; the client falls back to a pasted token.
       if (!started) { res.json({ oauth: false }); return; }

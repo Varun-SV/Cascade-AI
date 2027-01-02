@@ -294,6 +294,8 @@ export interface McpServerConfig {
   readOnlyPreset?: string;
   /** A host can withdraw access from a running client after it connects. */
   readAccess?: () => boolean;
+  /** Run-local credential supplier, never serialized into settings. */
+  workGrant?: () => Promise<import('./connections/oauth.js').WorkGrant>;
 }
 
 export interface ToolDefinition {

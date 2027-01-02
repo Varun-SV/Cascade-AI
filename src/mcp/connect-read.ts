@@ -1,3 +1,5 @@
+import { workApp } from '../connections/catalog.js';
+import { startWorkHere } from '../connections/native.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { CascadeConfig } from '../types.js';
@@ -17,9 +19,16 @@ export async function connectReadApp(
   const previous = tools.mcpServers?.find(s => s.readOnlyPreset === id);
   const oauthStore = join(directory, 'connections', randomUUID() + '.json');
   const store = new FileMcpOAuthStore(oauthStore);
-  await connectMcpWithLoopbackOAuth({
-    serverUrl: preset.url, readOnlyPreset: id, store, signal, openUrl, clientName: 'Cascade AI',
-  });
+  const app = workApp(id);
+  if (app) {
+    const result = await startWorkHere(app, openUrl, signal);
+    if (!('grant' in result)) throw new Error('Missing app consent.');
+    store.save({ readOnlyPreset: id, grantId: result.grant.id, work: result.grant });
+  } else {
+    await connectMcpWithLoopbackOAuth({
+      serverUrl: preset.url, readOnlyPreset: id, store, signal, openUrl, clientName: 'Cascade AI',
+    });
+  }
   const servers = tools.mcpServers ?? [];
   const name = previous?.name ?? uniqueMcpServerName(preset.id, servers.map(s => s.name));
   const entry = { name, url: preset.url, readOnlyPreset: id, oauthStore };

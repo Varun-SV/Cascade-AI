@@ -34,7 +34,7 @@ export const WORK_SERVICES = [
   {
     id: 'azure-openai', brand: 'Microsoft', name: 'Azure OpenAI', kind: 'model',
     scope: 'https://cognitiveservices.azure.com/.default',
-    description: 'Check a deployment with Microsoft Entra. Requires Azure OpenAI access. Generation can incur charges.',
+    description: 'Check the resource’s model catalog with Microsoft Entra. Requires Azure OpenAI access. Generation can incur charges.',
   },
 ] as const;
 export type WorkService = typeof WORK_SERVICES[number];

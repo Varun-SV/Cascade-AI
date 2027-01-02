@@ -2336,7 +2336,7 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   // tool sources for this run. A fast answer is a single direct model call with
   // no orchestration/tools, so skip MCP there.
   // Never for an outside app's run: its sign-ins are the user's, not the app's.
-  const mcpServers = payload.fastAnswer || !accountContext || deps.connectors === false ? [] : await resolveRunMcpServers(store, userId, env.SESSION_SECRET);
+  const mcpServers = payload.fastAnswer || !accountContext || deps.connectors === false ? [] : await resolveRunMcpServers(store, userId, env.SESSION_SECRET, env);
 
   // The user can raise/lower the per-run cost cap (their own keys pay); fall
   // back to the server's safety-rail default when they haven't set one.

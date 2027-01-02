@@ -2,6 +2,9 @@
 //  Cascade AI — MCP Client
 // ─────────────────────────────────────────────
 
+import { workApp } from '../connections/catalog.js';
+import { workHandle } from '../connections/handle.js';
+import { workSchema } from '../connections/read.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -26,6 +29,8 @@ export interface McpServerConfig {
   oauthStore?: string;
   readOnlyPreset?: string;
   readAccess?: () => boolean;
+  /** Run-local credential supplier, never serialized into settings. */
+  workGrant?: () => Promise<import('../connections/oauth.js').WorkGrant>;
 }
 
 /** True when the config targets a remote (hosted) MCP server rather than a
@@ -91,6 +96,7 @@ export class McpClient {
     McpClient.activeProcessPids.clear();
   }
 
+  private readonly work = new WeakMap<Client, ReturnType<typeof workHandle>>();
   private readonly policy = new WeakMap<Client, ReadConnection>();
   private readonly activeGrant = new WeakMap<Client, () => boolean>();
   private clients: Map<string, Client> = new Map();
@@ -132,6 +138,17 @@ export class McpClient {
       { name: 'cascade-ai', version: '0.1.0' },
       { capabilities: {} },
     );
+
+    const app = workApp(preset?.id);
+    if (app && preset) {
+      this.work.set(client, workHandle(app, server));
+      this.policy.set(client, preset);
+      this.clients.set(server.name, client);
+      this.tools.set(server.name + '::' + app.tool, {
+        serverName: server.name, name: app.tool, description: app.description, inputSchema: workSchema(app),
+      });
+      return;
+    }
 
     let transport: Transport;
     if (remote) {
@@ -233,7 +250,7 @@ export class McpClient {
         McpClient.activeProcessPids.delete(transport.pid);
       }
 
-      await client.close();
+      if (!this.work.has(client)) await client.close();
       this.clients.delete(serverName);
       this.transports.delete(serverName);
       for (const key of this.tools.keys()) {
@@ -257,6 +274,8 @@ export class McpClient {
     if (preset && (!preset.tools.includes(toolName) || !this.tools.has(`${serverName}::${toolName}`))) {
       throw new Error('This read-only connection does not allow that tool.');
     }
+    const read = this.work.get(client);
+    if (read) return read(input);
     const result = await client.callTool({ name: toolName, arguments: input });
     const content = result.content as Array<{ type: string; text?: string }>;
     const raw = content.map((c) => c.text ?? '').join('\n');

@@ -103,16 +103,19 @@ function places(context, vscode, local, { idle, keys, update }) {
     const enabled = context.globalState?.get('cascade.readApps') || [];
     const items = [
       ['huggingface', 'Hugging Face'], ['openrouter', 'OpenRouter'], ['chatgpt', 'ChatGPT plan'], ['copilot', 'GitHub Copilot'],
+      ['gemini-oauth', 'Gemini', false, true], ['azure-openai', 'Azure OpenAI', false, true],
+      ['google-drive', 'Google Drive', true], ['onedrive', 'OneDrive', true],
+      ['google-calendar', 'Google Calendar', true], ['outlook-calendar', 'Outlook Calendar', true],
       ['gitlab', 'GitLab', true], ['linear', 'Linear', true], ['notion', 'Notion', true], ['sentry', 'Sentry', true], ['atlassian', 'Atlassian · Jira & Confluence', true],
-    ].filter(([id]) => status.has(id)).map(([id, label, app]) => ({
-      id, label, app, description: status.get(id) ? 'configured' : '',
-      detail: app ? (status.get(id) && enabled.includes(id + '-read') ? 'Read only · enabled for local sidebar runs' : 'Read only · off in sidebar') : 'Model account on this computer',
+    ].filter(([id]) => status.has(id)).map(([id, label, app, pilot]) => ({
+      id, label, app, pilot, description: status.get(id) ? 'configured' : '',
+      detail: pilot ? 'Check model access · no generation or credentials saved' : app ? (status.get(id) && enabled.includes(id + '-read') ? 'Read only · enabled for local sidebar runs' : 'Read only · off in sidebar') : 'Model account on this computer',
     }));
     const picked = await window.showQuickPick([...items, { label: 'VS Code provider keys', keys: true }],
       { title: 'Cascade AI · Connections · This computer', matchOnDetail: true, placeHolder: 'Search AI models and apps' });
     if (!picked || picked.keys) return picked && keys();
     if (!items.includes(picked)) return;
-    const actions = [{ label: status.get(picked.id) ? 'Reconnect' : 'Connect', action: 'connect' }];
+    const actions = [{ label: picked.pilot ? 'Check sign-in' : status.get(picked.id) ? 'Reconnect' : 'Connect', action: 'connect' }];
     if (status.get(picked.id)) {
       if (picked.app) {
         actions.push({ label: 'Check allowed tools', action: 'tools' });
