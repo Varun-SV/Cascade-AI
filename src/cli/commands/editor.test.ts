@@ -218,6 +218,16 @@ describe('what a run for the editor may do', () => {
     return c.getToolRegistry().getToolDefinitions().map((t) => t.name).sort();
   };
 
+  it('keeps only explicitly enabled, trusted read presets from the extension’s own CLI folder', () => {
+    const app = { name: 'issues', url: 'https://gitlab.com/api/v4/mcp', readOnlyPreset: 'gitlab-read', oauthStore: '/test' };
+    const apps = config({ tools: { mcpServers: [app, { ...app, name: 'wrong', url: 'https://example.org' },
+      { ...app, name: 'command', command: 'node' }, { name: 'custom', url: app.url }],
+      mcpTrusted: ['issues', 'wrong', 'command', 'custom'] } });
+    const body = { model: 'cascade' as const, messages };
+    expect(editorConfig(apps, body).tools.mcpServers).toBeUndefined();
+    expect(editorConfig(apps, { ...body, readApps: ['gitlab-read'] }).tools.mcpServers).toEqual([app]);
+  });
+
   it('has the web alone, less of it while a project is open, and nothing that writes, runs or generates', () => {
     expect(toolsWith({})).toEqual(['annotate_image', 'find_image', 'view_image', 'web_fetch', 'web_search']);
     expect(toolsWith({ workspace: true, web_search: true })).toEqual(['web_search']);

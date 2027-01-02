@@ -16,7 +16,8 @@ export type ProviderType =
   /** "ChatGPT plan": the user's own ChatGPT subscription via Sign in with ChatGPT (CLI and desktop only). */
   | 'chatgpt'
   /** The person's own GitHub Copilot plan, through GitHub's kit. */
-  | 'copilot';
+  | 'copilot'
+  | 'huggingface';
 
 export interface ModelInfo {
   id: string;
@@ -289,6 +290,10 @@ export interface McpServerConfig {
   /** Path to a JSON store of this server's OAuth state (desktop/CLI). When set,
    *  the run attaches an auto-refreshing OAuth token instead of a static header. */
   oauthStore?: string;
+  /** Enforce the named read-only directory entry on every call. */
+  readOnlyPreset?: string;
+  /** A host can withdraw access from a running client after it connects. */
+  readAccess?: () => boolean;
 }
 
 export interface ToolDefinition {

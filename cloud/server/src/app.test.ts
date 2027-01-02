@@ -1582,6 +1582,13 @@ describe('cloud/server app', () => {
     });
     expect(bad.status).toBe(400);
 
+    for (const path of ['servers', 'oauth/start']) {
+      const swapped = await fetch(`${baseUrl}/api/mcp/${path}`, {
+        method: 'POST', headers: hdr,
+        body: JSON.stringify({ connectorId: 'gitlab-read', url: 'https://example.org/mcp', token: 'example' }),
+      });
+      expect(swapped.status).toBe(400);
+    }
     // Valid add via the github connector preset (fixed url + token).
     const added = await fetch(`${baseUrl}/api/mcp/servers`, {
       method: 'POST', headers: hdr,

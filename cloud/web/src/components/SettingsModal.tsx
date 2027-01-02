@@ -285,7 +285,7 @@ export default function SettingsModal({
             />
             <Row title="Skills" subtitle="Reusable personas for a chat" right={manage('Skills', onOpenSkills)} />
             <Row title="Memory" subtitle="Facts Cascade keeps across chats" right={manage('Memory', onOpenMemory)} />
-            <Row title="Connectors & MCP" subtitle="Apps and MCP servers Cascade can use" right={manage('Connectors', onOpenConnectors)} />
+            <Row title="Connections" subtitle="AI models, apps and MCP servers" right={manage('Connections', onOpenConnectors)} />
             <Row title="API keys" subtitle="Your provider keys, encrypted on this device" right={manage('API keys', onOpenKeyVault)} />
             <Row
               title="Plan"

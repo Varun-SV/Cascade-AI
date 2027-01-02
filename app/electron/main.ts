@@ -21,6 +21,7 @@ import { registerRelayIpc } from './relay-ipc';
 import { applyChromiumProxy, proxyLoginAnswer, type ChromiumProxy } from './proxy-session';
 import { registerWorkspaceIpc } from './workspace-ipc';
 import { registerChatGptIpc } from './chatgpt-ipc';
+import { registerConnectionsIpc } from './connections-ipc';
 import { registerCopilotIpc } from './copilot-ipc';
 import { registerOpenRouterIpc } from './openrouter-ipc';
 import { keepOpenRouterKey } from './openrouter-account';
@@ -89,6 +90,7 @@ function mapProvider(id: string): { type: string | null; baseUrl?: string } {
     // No key to store: its row follows the sign-in (see syncPlanRow).
     case 'chatgpt': return { type: 'chatgpt' };
     case 'copilot': return { type: 'copilot' };
+    case 'huggingface': return { type: 'huggingface' };
     default: return { type: null };
   }
 }
@@ -699,7 +701,7 @@ function registerIPC(): void {
       }
       // Onboarding with a plan (ChatGPT, GitHub Copilot): the sign-in already happened, and IS the provider. Take it
       // into the live config so the usable-provider check below sees it, and so the wizard can finish.
-      if (cfg.provider === 'chatgpt' || cfg.provider === 'copilot') syncPlanRow(cascadeConfig, (loadCore() as unknown as { withPlans: PlanRowFn }).withPlans);
+      if (cfg.provider === 'chatgpt' || cfg.provider === 'copilot' || cfg.provider === 'huggingface') syncPlanRow(cascadeConfig, (loadCore() as unknown as { withPlans: PlanRowFn }).withPlans);
       // Prefer a user-supplied base URL (Azure / OpenAI-compatible endpoint) over
       // the provider's built-in default — onboarding used to drop it entirely.
       const baseUrl = cfg.baseUrl?.trim() || mapped.baseUrl;
@@ -1000,6 +1002,13 @@ function registerIPC(): void {
   };
   registerChatGptIpc(plans);
   registerCopilotIpc(plans);
+  registerConnectionsIpc({
+    ...plans, config: () => cascadeConfig,
+    persist: async () => {
+      if (!configManager) throw new Error('Settings unavailable.');
+      await configManager.save();
+    },
+  });
   registerOpenRouterIpc({
     loadCore,
     mainWindow: () => mainWindow,

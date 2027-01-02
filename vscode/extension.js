@@ -388,6 +388,7 @@ function register(context, vscode, connect = fetch, local = localCascade(context
     }, () => checkConnection(key, send));
     await window.showInformationMessage('Cascade accepted your credentials and listed all three routes. No code was sent or model run started.');
   });
+  command('connections', () => place.connections());
   command('keys', () => settings.manage());
   command('memory', () => chat.notes.manage());
   command('settings', () => commands.executeCommand('workbench.action.openSettings', '@ext:' + (context.extension?.id || 'varunsv.cascade-ai-vscode')));

@@ -8,6 +8,8 @@
 // mechanism: picking GitHub fills in its hosted MCP endpoint and asks for a
 // token; the generic path lets a user point at any remote MCP server.
 
+import { ATLASSIAN_V2, READ_CONNECTIONS } from '#cascade-ai';
+
 /** A connector preset shown in the UI. Maps an app onto a remote MCP server. */
 export interface ConnectorCatalogEntry {
   id: string;
@@ -30,6 +32,7 @@ export interface ConnectorCatalogEntry {
    *  (browser sign-in) with no token to paste. Discovery/DCR happens at connect
    *  time; a token remains available as a fallback. */
   oauth?: boolean;
+  readOnly?: boolean;
   /** Brand colour for the UI badge (hex). Optional. */
   color?: string;
 }
@@ -46,6 +49,10 @@ export interface ConnectorCatalogEntry {
 // Slack/Google have no universal hosted MCP server yet, so they stay "bring your
 // MCP URL" — the friction there is an ecosystem gap, not ours.
 export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
+  ...READ_CONNECTIONS.map(({ id, name, url, description, docsUrl }) => ({
+    id, name: name + ' · read only', url, description, docsUrl,
+    authHeader: 'Authorization', authPrefix: 'Bearer ', tokenLabel: 'Sign in', requiresUrl: false, oauth: true, readOnly: true,
+  })),
   {
     id: 'github',
     name: 'GitHub',
@@ -105,7 +112,7 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     id: 'atlassian',
     name: 'Jira & Confluence',
     description: 'Atlassian’s official server for Jira, Confluence & more.',
-    url: 'https://mcp.atlassian.com/v1/mcp',
+    url: ATLASSIAN_V2,
     authHeader: 'Authorization',
     authPrefix: 'Bearer ',
     tokenLabel: 'Atlassian API token',

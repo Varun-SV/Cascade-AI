@@ -2057,7 +2057,7 @@ export class Cascade extends EventEmitter {
       if (this.config.tools.mcpServers?.length) {
         for (const server of this.config.tools.mcpServers) {
           try {
-            const authProvider = server.oauthStore ? fileOAuthProvider(server.oauthStore) : undefined;
+            const authProvider = server.oauthStore ? fileOAuthProvider(server.oauthStore, server) : undefined;
             const connect = () => this.mcpClient.connect(server, authProvider ? { authProvider } : {});
             // Settings expanding this same connector's tool list can be
             // refreshing its token at this exact moment — serialize on the

@@ -5,7 +5,7 @@
 import { z } from 'zod';
 
 export const ProviderConfigSchema = z.object({
-  type: z.enum(['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot']),
+  type: z.enum(['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot', 'huggingface']),
   label: z.string().optional(),
   apiKey: z.string().optional(),
   baseUrl: z.string().url().optional(),
@@ -54,6 +54,8 @@ export const McpServerConfigSchema = z
     headers: z.record(z.string(), z.string()).optional(),
     // Path to this server's OAuth token store (set by `cascade mcp connect`).
     oauthStore: z.string().optional(),
+    readOnlyPreset: z.string().min(1).optional(),
+    readAccess: z.custom<() => boolean>((v) => typeof v === 'function').optional(),
   })
   .refine((s) => !!s.command || !!s.url, {
     message: 'MCP server needs either a command (local) or a url (remote).',

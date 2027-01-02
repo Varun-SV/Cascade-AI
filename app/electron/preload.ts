@@ -325,6 +325,11 @@ contextBridge.exposeInMainWorld('cascade', {
 
   // MCP servers — connect a remote server via OAuth (loopback in the main
   // process), list, and remove. Tokens are stored locally and auto-refreshed.
+  connections: {
+    status: () => ipcRenderer.invoke('connections:status'),
+    change: (id: string, disconnect?: boolean) => ipcRenderer.invoke('connections:change', id, disconnect),
+    cancel: () => ipcRenderer.invoke('connections:cancel'),
+  },
   mcp: {
     list: () => ipcRenderer.invoke('mcp:list') as Promise<{ servers: Array<{ name: string; target: string; kind: 'oauth' | 'token' | 'local' | 'open' }> }>,
     connectOAuth: (url: string, name?: string) => ipcRenderer.invoke('mcp:connectOAuth', { url, name }) as Promise<{ ok: boolean; error?: string; name?: string }>,

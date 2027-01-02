@@ -16,7 +16,7 @@ export default function ToolsSheet({ onClose, ...open }: {
 }) {
   const groups: Array<[string, Array<[string, typeof Folder, () => void]>]> = [
     ['Your work', [['Files', Folder, open.onOpenFiles], ['Scheduled tasks', CalendarClock, open.onOpenSchedules]]],
-    ['How Cascade works for you', [['Skills', Sparkles, open.onOpenSkills], ['Memory', Brain, open.onOpenMemory], ['Connectors', Plug, open.onOpenConnectors], ['API keys', KeyRound, open.onOpenKeys]]],
+    ['How Cascade works for you', [['Skills', Sparkles, open.onOpenSkills], ['Memory', Brain, open.onOpenMemory], ['Connections', Plug, open.onOpenConnectors], ['API keys', KeyRound, open.onOpenKeys]]],
     ['More', [['Spend & savings', ChartColumn, open.onOpenSpend], ['Settings', Settings, open.onOpenSettings], ['Documentation', BookOpen, () => window.open('/docs', '_blank', 'noopener')]]],
   ];
   return (

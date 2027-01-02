@@ -38,6 +38,7 @@ import { defaultChatTitle } from './chat-title.js';
 import { beginRun, checkDailyLimit, checkPendingMediaCap, claimBrowserSession, type CostHold, heldCostUsd, holdCost, PENDING_MEDIA_TTL_MS, todayKey } from './entitlements.js';
 import { AUTO_SKILL, getSkill, skillOffers } from './skills.js';
 import { projectGuidance } from './projects.js';
+import { borrowHuggingFace } from './huggingface.js';
 import { copilotAccounts } from './copilot.js';
 import { tenantScratchDir, tenantStateDir } from './paths.js';
 import { pendingMediaDir, sweepPendingMedia } from './pending-media.js';
@@ -47,7 +48,7 @@ import { randomUUID } from 'node:crypto';
 export { tenantScratchDir };
 
 const MAX_HISTORY_MESSAGES = 20;
-const PROVIDER_TYPES = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'copilot'] as const;
+const PROVIDER_TYPES = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'copilot', 'huggingface'] as const;
 
 /**
  * Types this server used to accept and no longer does. Filtered out of an
@@ -118,7 +119,8 @@ export const ProvidersSchema = z
       // Azure deployments, say. A cap that shrinks under users is worse than
       // one with a little slack.
       // The person's GitHub Copilot plan, which has no key (see copilot.ts), is not counted.
-      .refine((list) => list.filter((one) => one.type !== 'copilot').length <= 7, 'At most 7 providers')
+      .refine((list) => list.filter((one) => one.type === 'huggingface').length <= 1, 'Hugging Face can only be there once')
+      .refine((list) => list.filter((one) => one.type !== 'copilot' && one.type !== 'huggingface').length <= 7, 'At most 7 providers')
       .refine((list) => list.filter((one) => one.type === 'copilot').length <= 1, 'GitHub Copilot can only be there once'),
   );
 
@@ -2097,6 +2099,11 @@ async function runChatTurnInner(payload: ChatRunPayload, deps: ChatRunDeps, hold
   const accountContext = deps.accountContext !== false;
   const user = listenToUser(socket, payload.runId);
   holds.push(() => user.stop());
+  if (payload.providers.some(p => p.type === 'huggingface')) {
+    const lent = borrowHuggingFace(env, store, userId, interactive && accountContext);
+    holds.push(lent.release);
+    payload = { ...payload, providers: payload.providers.map(p => p.type === 'huggingface' ? lent.row : p) as ChatRunPayload['providers'] };
+  }
   // Copilot, where the browser names it: this person's own, and only in a run they watch.
   if (payload.providers.some((one) => one.type === 'copilot')) {
     const lent = await copilotAccounts(env, store).lend(userId, payload.providers as ProviderConfig[], interactive);

@@ -14,13 +14,15 @@ import { listThemes, resolveThemeName } from '../themes/index.js';
 import { COMMANDS_MODES } from '../../tools/jail/unsandboxed.js';
 import { normalizeProxySettings } from '../../utils/proxy.js';
 import { RUN_DEPTHS, depthForTier, parseDepth, tierForDepth } from '../../core/depth.js';
+import { READ_CONNECTIONS } from '../../mcp/directory.js';
 import { copilotClientId } from '../../auth/copilot/index.js';
 import { setEndpointProvider, type EndpointInput, type EndpointProvider } from './endpoint-provider.js';
 
-export type SectionId = 'models' | 'account' | 'autonomy' | 'context' | 'budget' | 'tools' | 'privacy' | 'appearance';
+export type SectionId = 'connections' | 'models' | 'account' | 'autonomy' | 'context' | 'budget' | 'tools' | 'privacy' | 'appearance';
 
 export const SECTIONS: ReadonlyArray<{ id: SectionId; title: string }> = [
   { id: 'models', title: 'Models & keys' },
+  { id: 'connections', title: 'Connections' },
   { id: 'account', title: 'Account & sync' },
   { id: 'autonomy', title: 'Autonomy & approvals' },
   { id: 'context', title: 'Context & memory' },
@@ -31,7 +33,7 @@ export const SECTIONS: ReadonlyArray<{ id: SectionId; title: string }> = [
 ];
 
 /** Something a setting does rather than a value it holds; the REPL carries it out. */
-export type ActionId = 'models' | 'login' | 'logout' | 'sync-push' | 'sync-pull' | 'mcp' | 'checkpoints' | 'chatgpt-signin' | 'chatgpt-signout' | 'chatgpt-status' | 'copilot-signin' | 'copilot-signout' | 'copilot-status' | 'openrouter-signin' | 'openrouter-signout' | 'openrouter-status';
+export type ActionId = 'connections' | 'app-connect' | 'app-disconnect' | 'huggingface-signin' | 'huggingface-signout' | 'huggingface-status' | 'models' | 'login' | 'logout' | 'sync-push' | 'sync-pull' | 'mcp' | 'checkpoints' | 'chatgpt-signin' | 'chatgpt-signout' | 'chatgpt-status' | 'copilot-signin' | 'copilot-signout' | 'copilot-status' | 'openrouter-signin' | 'openrouter-signout' | 'openrouter-status';
 
 export interface SettingItem {
   /** What /settings <id> <value> names it by. */
@@ -128,6 +130,14 @@ export const SETTINGS: SettingItem[] = [
   })),
   endpointSetting('azure', 'Azure OpenAI', 'Add a deployment or update its key. Enter the resource URL, deployment name, optional API version and key.'),
   endpointSetting('openai-compatible', 'OpenAI-compatible', 'Set up a custom server or update its key. Include the API path in the base URL, such as http://localhost:8080/v1.'),
+  { id: 'connections', section: 'connections', label: 'Connections on this computer', help: 'View AI model accounts and apps. Search from a terminal with cascade connections list <query>.', kind: 'action', action: 'connections' },
+  { id: 'huggingface', section: 'connections', label: 'Hugging Face · sign in', help: 'Inference can incur charges. Opens a browser. Over SSH use cascade huggingface signin --device.', kind: 'action', action: 'huggingface-signin' },
+  { id: 'huggingface-status', section: 'connections', label: 'Hugging Face · status', help: 'Check the account on this computer.', kind: 'action', action: 'huggingface-status' },
+  { id: 'huggingface-signout', section: 'connections', label: 'Hugging Face · disconnect', help: 'Remove the sign-in from this computer.', kind: 'action', action: 'huggingface-signout' },
+  ...READ_CONNECTIONS.flatMap((app): SettingItem[] => [
+    { id: app.id, section: 'connections', label: app.name + ' · connect read only', help: app.description, kind: 'action', action: 'app-connect' },
+    { id: app.id + '-disconnect', section: 'connections', label: app.name + ' · disconnect', help: 'Remove this app from this workspace.', kind: 'action', action: 'app-disconnect' },
+  ]),
   { id: 'openrouter', section: 'models', label: 'OpenRouter: sign in', help: 'Many makers\' models behind one account, some of them free. Opens your browser; there is no key to copy. Over SSH: cascade openrouter signin.', kind: 'action', action: 'openrouter-signin' },
   { id: 'openrouter-status', section: 'models', label: 'OpenRouter: status', help: 'Whether the account is free, and how many free requests are left today.', kind: 'action', action: 'openrouter-status' },
   { id: 'openrouter-signout', section: 'models', label: 'OpenRouter: disconnect', help: 'Removes the key from this computer.', kind: 'action', action: 'openrouter-signout' },

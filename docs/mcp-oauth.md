@@ -73,6 +73,10 @@ The **store** is the only thing that differs per environment:
 4. The server is added to `config.tools.mcpServers`; the client refreshes tokens
    on 401.
 
+## Read-only Connections
+
+See [Connections](connections.md) for the five fixed destinations, allowed reads, account locations and registration details. These presets require OAuth. A failed sign-in never falls through to a token field. OAuth checks the returned state before accepting a local code. Cloud callbacks for presets and upgrades require the same signed-in user. The preset’s allowed tools apply before the user’s per-tool exclusions.
+
 ## Token-paste fallback
 
 If a server advertises no OAuth (or its AS doesn't support Dynamic Client

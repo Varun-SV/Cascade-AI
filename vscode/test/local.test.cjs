@@ -272,3 +272,35 @@ test('choosing this computer: what is missing is offered, and set up in a termin
   assert.equal(on.all.runOn, 'cascade');
   assert.equal(place.state(), undefined);
 });
+
+test('Connections separates cloud, safe CLI arguments and user-approved local reads', async () => {
+  let onComputer = false, enabled, pick, opened, terminal;
+  const context = { subscriptions: [], globalState: { get: () => enabled, update: async (_, value) => { enabled = value; } } };
+  const vscode = {
+    workspace: { getConfiguration: () => ({ get: () => onComputer ? 'computer' : 'cascade' }) },
+    env: { openExternal: uri => { opened = uri; } }, Uri: { parse: url => url },
+    window: {
+      showQuickPick: async items => items.find(i => i.cloud || i.id === 'gitlab' || pick(i)),
+      showWarningMessage: async () => 'Allow reads',
+      createTerminal: opts => { terminal = opts; return { show() {} }; },
+    },
+  };
+  const place = places(context, vscode, {
+    connections: async () => new Map([['gitlab',true],['untrusted',true]]),
+    program: () => ({ command: 'node', args: ['cascade.js'] }),
+    folder: () => dir, environment: () => ({}),
+  }, { idle() {}, update() {} });
+  await place.connections();
+  assert.equal(opened, 'https://cascadeai.in/?connections=open');
+  onComputer = true;
+  pick = i => i.toggle;
+  await place.connections();
+  assert.deepEqual(enabled, ['gitlab-read']);
+  pick = i => i.action === 'tools';
+  await place.connections();
+  assert.deepEqual(terminal.shellArgs, ['cascade.js','connections','tools','gitlab']);
+  assert.equal(terminal.cwd, dir);
+  pick = i => i.action === 'disconnect';
+  await place.connections();
+  assert.deepEqual(enabled, []);
+});

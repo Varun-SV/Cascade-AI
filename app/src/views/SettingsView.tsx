@@ -13,6 +13,7 @@ import { setThemePreference } from '../theme/useTheme.js';
 import { RelaySettingsPanel } from './RelaySettingsPanel.js';
 import { WorkspaceSettingsPanel } from './WorkspaceSettingsPanel.js';
 import { UpdatesPanel } from './UpdatesPanel.js';
+import { READ_CONNECTIONS, legacyAtlassian } from '../../../src/mcp/directory.js';
 import { ChatGptPlanSection } from '../components/ChatGptPlan.js';
 import { CopilotPlanSection } from '../components/CopilotPlan.js';
 import { OpenRouterSection } from '../components/OpenRouterAccount.js';
@@ -26,7 +27,7 @@ type Bias = 'balanced' | 'quality' | 'cost';
 
 const SECTIONS: ReadonlyArray<{ id: Tab; label: string; icon: typeof X }> = [
   { id: 'keys', label: 'Providers', icon: KeyRound }, { id: 'models', label: 'Models', icon: Boxes }, { id: 'budget', label: 'Budget', icon: Wallet },
-  { id: 'appearance', label: 'Appearance', icon: Palette }, { id: 'connectors', label: 'Connectors', icon: Plug }, { id: 'cloudRuns', label: 'Cloud runs', icon: Cloud },
+  { id: 'appearance', label: 'Appearance', icon: Palette }, { id: 'connectors', label: 'Connections', icon: Plug }, { id: 'cloudRuns', label: 'Cloud runs', icon: Cloud },
   { id: 'workspaces', label: 'Workspaces', icon: FolderOpen }, { id: 'advanced', label: 'Advanced', icon: SlidersHorizontal }, { id: 'data', label: 'Data', icon: Database },
   { id: 'updates', label: 'Updates', icon: Download }, { id: 'account', label: 'Account', icon: UserRound },
 ];
@@ -100,6 +101,7 @@ const TIER_PROVIDERS: ProviderDef[] = [
   // same treatment as azure/openai-compatible/ollama below.
   { id: 'openai-compatible', label: 'OpenAI-Compatible', models: [], freeText: true },
   { id: 'openrouter', label: 'OpenRouter', models: [], freeText: true },
+  { id: 'huggingface', label: 'Hugging Face', models: [], freeText: true },
   { id: 'ollama', label: 'Ollama (local)', models: [], freeText: true },
 ];
 
@@ -800,7 +802,7 @@ export function SettingsView({ socket }: Props) {
                         // free-text providers used discovery, so Google/Anthropic/
                         // OpenAI were stuck on a hardcoded set and Azure showed
                         // nothing at all.
-                        const discovered = dynModels.filter((m) => m.provider === sel.provider).map((m) => m.id);
+                        const discovered = dynModels.filter((m) => m.provider === sel.provider).map((m) => m.provider === 'huggingface' ? m.id.replace(/^huggingface:/, '') : m.id);
                         const opts = Array.from(new Set([...discovered, ...def.models]));
                         const showInput = (customTiers[label] ?? false) || opts.length === 0;
                         return (
@@ -858,7 +860,7 @@ export function SettingsView({ socket }: Props) {
             </>
           )}
 
-          {tab === 'connectors' && <McpConnectorsPanel />}
+          {tab === 'connectors' && <ConnectionsPanel onKeys={() => setTab('keys')} onChanged={() => { void fetchModels(); }} />}
           {tab === 'cloudRuns' && <RelaySettingsPanel />}
           {tab === 'workspaces' && <WorkspaceSettingsPanel onPair={() => setTab('cloudRuns')} />}
 
@@ -1148,11 +1150,92 @@ function AdvToggle({ label, hint, value, onChange }: { label: string; hint: stri
 
 // ── Connectors (OAuth-connected MCP servers) ──
 
-interface McpRow { name: string; target: string; kind: 'oauth' | 'token' | 'local' | 'open' }
+interface McpRow { readOnlyPreset?: string; name: string; target: string; kind: 'oauth' | 'token' | 'local' | 'open' }
 interface McpToolRow { server: string; tool: string; name: string; description: string }
 interface McpServerTools { server: string; tools: McpToolRow[]; error?: string }
 
-function McpConnectorsPanel() {
+function ConnectionsPanel({ onKeys, onChanged }: { onKeys: () => void; onChanged: () => void }) {
+  const [query, setQuery] = useState('');
+  const [account, setAccount] = useState<{ login: string | null; ready: boolean; busy: boolean }>();
+  const [notice, inform] = useState('');
+  const [pending, setPending] = useState('');
+  const connections = window.cascade?.connections;
+  useEffect(() => {
+    let live = true;
+    void connections?.status().then(v => { if (live) setAccount(v); }, () => { if (live) inform('Could not check account status.'); });
+    return () => { live = false; };
+  }, [connections]);
+  const busy = !!pending || account?.busy;
+  useEffect(() => {
+    if (!connections || pending || !account?.busy) return;
+    const timer = setInterval(() => void connections.status().then(setAccount, () => {}), 1500);
+    return () => clearInterval(timer);
+  }, [connections, pending, account?.busy]);
+  const matches = (label: string) => label.toLowerCase().includes(query.trim().toLowerCase());
+  const apps = READ_CONNECTIONS.filter(app => matches(app.name + ' ' + app.description));
+  const showHF = !!connections && matches('Hugging Face huggingface inference');
+  const showPlan = matches('ChatGPT plan Codex');
+  const showRouter = matches('OpenRouter Open Router');
+  const showCopilot = matches('GitHub Copilot');
+  const showKeys = matches('API keys Anthropic Claude OpenAI compatible Azure Google Gemini Ollama local models');
+  const card: React.CSSProperties = { border: '1px solid var(--border)', background: 'var(--bg-raised)', borderRadius: 10, padding: 13, display: 'flex', flexDirection: 'column', gap: 7, alignItems: 'start', minWidth: 0 };
+  const hint: React.CSSProperties = { fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-muted)', margin: 0 };
+  const heading: React.CSSProperties = { fontSize: 14, fontWeight: 600, margin: 0 };
+  const [servers, setKnown] = useState<McpRow[]>([]);
+  const [version, setVersion] = useState(0);
+  async function change(id: string, disconnect = false) {
+    if (!connections || busy) return;
+    setPending(id);
+    inform(disconnect ? 'Disconnecting…' : 'Finish signing in with your browser.');
+    try {
+      const result = await connections.change(id, disconnect);
+      setAccount(result);
+      inform(result.message);
+      if (id === 'huggingface') onChanged();
+      else setVersion(v => v + 1);
+    } catch { inform('Could not update this connection. Try again.'); }
+    finally { setPending(''); }
+  }
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 13, maxWidth: 640, fontSize: 13 }}>
+    <input type="search" aria-label="Search connections" value={query} placeholder="Search AI models and apps…"
+      onInput={e => e.stopPropagation()} onChange={e => setQuery(e.target.value)}
+      style={{ width: '100%', boxSizing: 'border-box', background: 'var(--bg-raised)', border: '1px solid var(--border)', padding: '10px 12px', borderRadius: 8, color: 'var(--text)' }} />
+    {(notice || busy) && <div role="status" style={hint}>{notice || 'Sign-in in progress.'} {busy && <button type="button" className="cx-btn" onClick={() => void connections?.cancel()}>Cancel sign-in</button>}</div>}
+    {(showHF || showRouter || showPlan || showCopilot || showKeys) && <h3 style={heading}>AI models · This computer</h3>}
+    {showHF && <section style={card}>
+      <strong>Hugging Face {account?.login && <span style={hint}>· @{account.login}</span>}</strong>
+      <p style={hint}>Prompts and tool results go to Hugging Face and its inference providers. Usage can cost money on your account.</p>
+      <div style={{ display: 'flex', gap: 8 }}>
+        {!account?.ready && <button type="button" className="cx-btn" disabled={busy} onClick={() => void change('huggingface')}>{account?.login ? 'Reconnect' : 'Sign in with Hugging Face'}</button>}
+        {account?.login && <button type="button" className="cx-btn" disabled={busy} onClick={() => void change('huggingface', true)}>Disconnect Hugging Face</button>}
+      </div>
+    </section>}
+    {showRouter && <OpenRouterSection />}
+    {showPlan && <ChatGptPlanSection />}
+    {showCopilot && <CopilotPlanSection />}
+    {showKeys && <div><button type="button" className="cx-btn" onClick={onKeys}>Manage API keys and local models</button></div>}
+    {connections && apps.length > 0 && <>
+      <h3 style={heading}>Apps &amp; tools · Read only</h3>
+      <p style={hint}>These connections allow only listed reads. Your provider and any other connections can grant wider access. Results can go to models used by your runs.</p>
+      <div style={{ display: 'grid', gap: 9, gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))' }}>
+        {apps.map(app => {
+          const saved = servers.some(s => s.readOnlyPreset === app.id);
+          return <section key={app.id} style={card}>
+            <strong>{app.name}</strong>
+            <p style={{ ...hint, flex: 1 }}>{app.description}</p>
+            <button className="cx-btn" type="button" disabled={busy} onClick={() => void change(app.id)}>
+              {pending === app.id ? 'Connecting…' : saved ? 'Reconnect ' + app.name : 'Connect ' + app.name}
+            </button>
+          </section>;
+        })}
+      </div>
+    </>}
+    {servers.some(s => legacyAtlassian(s.target)) && <p style={hint}>An older Atlassian connection is active. Connect v2 above, review allowed tools and remove the old connection when ready.</p>}
+    <McpConnectorsPanel key={version} query={query} onRows={setKnown} />
+  </div>;
+}
+
+function McpConnectorsPanel({ query, onRows }: { query: string; onRows: (rows: McpRow[]) => void }) {
   const [servers, setServers] = useState<McpRow[]>([]);
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
@@ -1171,7 +1254,11 @@ function McpConnectorsPanel() {
 
   async function refresh() {
     if (!api) return;
-    try { setServers((await api.list()).servers); } catch { setServers([]); }
+    try {
+      const rows = (await api.list()).servers;
+      setServers(rows);
+      onRows(rows);
+    } catch { setStatus('Could not check saved connections.'); }
   }
   useEffect(() => { void refresh(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1246,7 +1333,11 @@ function McpConnectorsPanel() {
       next.delete(n);
       return next;
     });
-    try { await api.remove(n); } catch { void refresh(); }
+    try {
+      const result = await api.remove(n);
+      setStatus(result.ok ? 'Removed here. Revoke access at the provider too.' : 'Could not remove this connection.');
+    } catch { setStatus('Could not remove this connection.'); }
+    finally { await refresh(); }
   }
 
   if (!api) {
@@ -1255,17 +1346,16 @@ function McpConnectorsPanel() {
 
   const input: React.CSSProperties = { width: '100%', boxSizing: 'border-box', background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 7, color: 'var(--text)', padding: '9px 11px', fontSize: 13, outline: 'none' };
 
+  const q = query.trim().toLowerCase();
+  const visible = servers.filter(s => (s.name + ' ' + s.target).toLowerCase().includes(q));
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
-      <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: 'var(--text-muted)' }}>
-        Give Cascade tools from other apps by connecting a remote <b style={{ color: 'var(--text)' }}>MCP server</b>.
-        Sign in with OAuth — your browser opens to authorize, and the token is stored securely on this device and
-        refreshed automatically. No token to copy.
-      </p>
+      {visible.length > 0 && <b>Saved connections</b>}
+      {status && <p role="status" style={{ margin: 0, fontSize: 12.5, color: 'var(--text-dim)' }}>{status}</p>}
 
       {servers.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {servers.map((s) => (
+          {visible.map((s) => (
             <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 11px', borderRadius: 8, background: 'var(--bg-raised)', border: '1px solid var(--border)' }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)' }}>{s.name}</div>
@@ -1364,8 +1454,8 @@ function McpConnectorsPanel() {
         </div>
       )}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 9, background: 'var(--bg-raised)', border: '1px solid var(--border)' }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Connect a server</div>
+      {'custom mcp server'.includes(q) && <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 9, background: 'var(--bg-raised)', border: '1px solid var(--border)' }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Custom MCP server · may allow writes</div>
         <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-mcp-server.example.com/mcp" style={input} />
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (optional)" style={input} />
         <button
@@ -1375,8 +1465,7 @@ function McpConnectorsPanel() {
         >
           {busy ? <RefreshCw size={14} className="spin" /> : <List size={14} />} Sign in with OAuth
         </button>
-        {status && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-dim)' }}>{status}</p>}
-      </div>
+      </div>}
     </div>
   );
 }

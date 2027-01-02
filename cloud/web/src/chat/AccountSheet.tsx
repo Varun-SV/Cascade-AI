@@ -97,7 +97,7 @@ export default function AccountSheet({
         <Row icon={<Upload size={18} />} label="Import chats or memories" onClick={go(onImport)} />
       </Group>
       <Group label="Setup">
-        <Row icon={<Plug size={18} />} label="Connectors" onClick={go(onOpenConnectors)} />
+        <Row icon={<Plug size={18} />} label="Connections" onClick={go(onOpenConnectors)} />
         <Row icon={<KeyRound size={18} />} label="API keys" onClick={go(onOpenKeys)} />
         <Row icon={<Settings size={18} />} label="Settings" onClick={go(onOpenSettings)} />
       </Group>

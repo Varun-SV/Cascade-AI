@@ -42,6 +42,14 @@ Cascade can answer here, without an account at cascadeai.in. It then uses the Ca
 
 Everything else works as described here: the agents read your project only if you allow it, and change and run nothing. Provider keys that you keep in VS Code are used only when nothing else is set up on this computer.
 
+## Connections
+
+Open **Cascade AI → Connections** in the sidebar or run **Cascade AI: Connections**. On this computer, use Cascade CLI 1.11.0 or newer. Sign in to Hugging Face, OpenRouter, a ChatGPT plan or GitHub Copilot where available. The CLI handles browser sign-in, and the extension reads configuration flags.
+
+GitLab, Linear, Notion, Sentry and Atlassian start with read-only tools. After sign-in choose **Enable in local sidebar** to allow an app in local chats across projects. Search terms may contain project details. App results can be sent to your chosen models. Use **Disable in local sidebar** to turn it off. Reconnecting turns it off until you opt in again. Project access stays read-only.
+
+In cloud mode the menu opens Connections for hosted chat or the provider keys used by the extension. Web sign-ins stay on the web.
+
 ## What is sent, and where
 
 This is about cascadeai.in, where Cascade runs unless you change it. **On this computer** the same rules hold for your project, but your messages, what you attach and what the agents read go straight to your AI providers. Nothing goes to cascadeai.in, no chat is kept there, and your sign-ins stay in the terminal program: the extension never sees them.

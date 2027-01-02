@@ -310,7 +310,7 @@ export class ModelSelector {
       for (const key of priority) { const m = MODELS[key]; if (m) tierProviders.add(m.provider); }
       // A plan's models have no place in the bundled chains; when signed in
       // they are the account's own list, and compete as discovered models.
-      for (const plan of ['chatgpt', 'copilot'] as const) if (this.availableProviders.has(plan)) tierProviders.add(plan);
+      for (const plan of ['chatgpt', 'copilot', 'huggingface'] as const) if (this.availableProviders.has(plan)) tierProviders.add(plan);
       const have = new Set(candidates.map((c) => c.id));
       const found: ModelInfo[] = [];
       for (const model of this.availableModels.values()) {
@@ -382,7 +382,7 @@ export class ModelSelector {
     if (overrideModelId.includes(':')) {
       const parts = overrideModelId.split(':');
       const prefix = parts[0]!.toLowerCase();
-      const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot'];
+      const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot', 'huggingface'];
       if (validProviders.includes(prefix)) {
         providerStr = prefix as ProviderType;
         actualId = parts.slice(1).join(':');
@@ -395,6 +395,10 @@ export class ModelSelector {
     // Prefer it over synthesizing a blank $0/generic placeholder below — this
     // is what previously discarded azureModelForDeployment()'s real model the
     // moment a user selected "azure:<deployment>" instead of the bare id.
+    if (providerStr === 'huggingface') {
+      const found = this.availableModels.get('huggingface:' + actualId);
+      return found?.provider === 'huggingface' ? found : undefined;
+    }
     const registered = this.availableModels.get(actualId);
     if (registered && (!providerStr || registered.provider === providerStr)) {
       return registered;

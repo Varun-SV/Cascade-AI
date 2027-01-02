@@ -199,7 +199,7 @@ export default function ConversationSidebar({
     { kind: 'separator' },
     { kind: 'action', label: 'Settings', icon: <Settings size={15} />, onSelect: onOpenSettings },
     { kind: 'action', label: 'Memory', icon: <Brain size={15} />, onSelect: onOpenMemory },
-    { kind: 'action', label: 'Connectors', icon: <Plug size={15} />, onSelect: onOpenConnectors },
+    { kind: 'action', label: 'Connections', icon: <Plug size={15} />, onSelect: onOpenConnectors },
     { kind: 'action', label: 'API keys', icon: <KeyRound size={15} />, onSelect: onOpenKeys },
     { kind: 'action', label: 'Files', icon: <Folder size={15} />, onSelect: onOpenFiles },
     { kind: 'action', label: 'Import chats or memories', icon: <Upload size={15} />, onSelect: file.pick },

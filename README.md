@@ -282,6 +282,7 @@ Cascade is **bring your own keys**: it never resells model access.
 | OpenAI (GPT) | |
 | Google Gemini | |
 | Azure OpenAI | Any number of deployments, across resources |
+| **Hugging Face** | [Sign in from Connections](docs/connections.md) to use live inference models with tools. Usage may be billed to your account. |
 | **OpenRouter** | Many makers' models behind one account, some of them **free: 50 requests a day, no card**. No key to copy: **Sign in with OpenRouter** on the web and in the desktop app, or `cascade openrouter signin`. |
 | OpenAI-compatible endpoints | Groq, DeepSeek, xAI, Mistral, Together, Fireworks, llama.cpp, vLLM, LM Studio and more |
 | Ollama | Local models |
@@ -402,12 +403,14 @@ A skill is a reusable set of instructions (a persona or way of working) for a ch
 
 ### Connectors and MCP
 
+[Connections](docs/connections.md) brings model accounts and apps together. Search **Settings → Connections**, run `cascade connections list` or use **Cascade AI → Connections** in VS Code. Start with read-only GitLab, Linear, Notion, Sentry or Atlassian. The app’s results can be sent to the models used by a run.
+
 Cascade is an MCP ([Model Context Protocol](https://modelcontextprotocol.io)) client. Connected servers' tools become available to workers.
 
-- **Web app:** a **Connectors** directory of hosted servers (GitHub, Notion, Linear, Sentry, Atlassian, Stripe and Cloudflare Docs), plus **Custom MCP server** for any remote endpoint. Servers that support **OAuth** sign in with one click (OAuth 2.1 with PKCE; tokens are encrypted at rest and refreshed before runs). GitHub uses a personal access token. Remote servers are https-only with an SSRF guard.
+- **Web app:** a **Connections** directory of hosted servers (GitHub, Notion, Linear, Sentry, Atlassian, Stripe and Cloudflare Docs), plus **Custom MCP server** for any remote endpoint. Servers that support **OAuth** sign in with one click (OAuth 2.1 with PKCE; tokens are encrypted at rest and refreshed before runs). GitHub uses a personal access token. Remote servers are https-only with an SSRF guard.
 - **CLI:** `cascade mcp connect <url>` runs the OAuth login in your browser; `cascade mcp list`, `cascade mcp remove <name>`. Tokens are stored locally (mode 0600) and refreshed at run time.
-- **Desktop:** a Connectors tab in Settings.
-- **Local (stdio) servers** go in config under `tools.mcpServers`, and each must also be named in `tools.mcpTrusted`, or approved when Cascade asks: in the terminal as it starts, in the desktop app under Settings → Connectors → **Show tools**.
+- **Desktop:** a Connections tab in Settings.
+- **Local (stdio) servers** go in config under `tools.mcpServers`, and each must also be named in `tools.mcpTrusted`, or approved when Cascade asks: in the terminal as it starts, in the desktop app under Settings → Connections → **Show tools**.
 
 More: [docs/mcp-oauth.md](docs/mcp-oauth.md), [docs/connectors-broker.md](docs/connectors-broker.md).
 

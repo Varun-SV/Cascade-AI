@@ -14,7 +14,7 @@
 
 import type { ModelInfo, ProviderType, StreamChunk } from '../../types.js';
 
-const NO_PROMISE = new Set<ProviderType>(['openai-compatible', 'ollama', 'openrouter']);
+const NO_PROMISE = new Set<ProviderType>(['openai-compatible', 'ollama', 'openrouter', 'huggingface']);
 
 export function opensWith(model: Pick<ModelInfo, 'provider'>): NonNullable<StreamChunk['begins']> {
   return NO_PROMISE.has(model.provider) ? 'unmarked' : 'marked';

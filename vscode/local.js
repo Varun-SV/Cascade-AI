@@ -161,6 +161,15 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     return { state: said.ready === true ? 'ready' : 'empty', version: checked.version, providers: said.providers.filter(p => typeof p === 'string').slice(0, 20) };
   }
 
+  /** Read connection flags only. Labels, URLs and CLI actions are owned by the extension. */
+  async function connections() {
+    const text = await output(await ready(), ['connections', 'list', '--json']);
+    let rows;
+    try { rows = JSON.parse(text.trim().split('\n').at(-1)); } catch { /* older CLI */ }
+    if (!Array.isArray(rows)) throw new CascadeError('Connections needs Cascade CLI 1.11.0 or newer. Update the CLI on this computer.');
+    return new Map(rows.filter(r => typeof r?.id === 'string').map(r => [r.id, r.configured === true]));
+  }
+
   /** The models that can be chosen there, as { id: 'provider:model', name }. None is called. */
   async function models() {
     const text = await output(await ready(), ['editor'], line({ t: 'models' })).catch(() => '');
@@ -226,11 +235,15 @@ function localCascade(context, { workspace }, { spawn = spawnProcess, find = fin
     const run = { child: start(found, ['editor']) };
     runs.add(run);
     run.child.stdin.on('error', () => {});
-    run.child.stdin.write(line({ t: 'run', body: JSON.parse(body) }));
+    const payload = JSON.parse(body);
+    delete payload.readApps;
+    const enabled = context.globalState?.get('cascade.readApps');
+    if (Array.isArray(enabled) && enabled.length) payload.readApps = enabled;
+    run.child.stdin.write(line({ t: 'run', body: payload }));
     return { ok: true, status: 200, headers: new Headers({ 'Content-Type': 'text/event-stream' }), body: answer(run, signal || new AbortController().signal) };
   }
 
-  return { environment, folder, models, program, send, status, dispose() { for (const run of [...runs]) finish(run); } };
+  return { connections, environment, folder, models, program, send, status, dispose() { for (const run of [...runs]) finish(run); } };
 }
 
 module.exports = { findProgram, here, localCascade, older, packageName, since, usagePage };

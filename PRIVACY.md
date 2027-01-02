@@ -40,6 +40,12 @@ When you choose **Continue with GitHub Copilot**, GitHub asks you to let Cascade
 
 To stop: `cascade copilot signout`, or **Disconnect** in the desktop app or on the web. On the web this also withdraws Cascade's access at GitHub. From the CLI and the desktop app you do that at [github.com/settings/apps/authorizations](https://github.com/settings/apps/authorizations).
 
+## Connections
+
+**Hugging Face** receives your browser sign-in and grants Cascade profile and inference access. Cascade checks your username, lists models and sends prompts and tool results to Hugging Face and the selected inference provider. Their data policies and charges apply. The CLI and desktop store the grant in `~/.cascade-ai/huggingface.json` with owner-only file permissions where supported. A web grant is stored encrypted for your Cascade user. These grants stay out of settings sync. Disconnect removes the saved grant and requests revocation. If revocation fails, remove the authorization in Hugging Face too.
+
+**Connected apps** receive the arguments of their tools. A query may include content from a project or chat. Results can appear in the chat and be sent to your model providers. An app’s underlying authorization may be broader than the tools Cascade makes available. Read-only presets restrict the tools for that specific connection. Another connection to the same service can have different permissions. Desktop and CLI store the preset’s grant on this computer. Web OAuth grants are encrypted on the server. Removing a preset removes the saved connection here. Revoke access with the provider as well. [Connection settings and scope](docs/connections.md)
+
 ## Everything else Cascade does on your computer
 
 - **Provider keys** you add are stored on your computer (`~/.cascade-ai`), sent only to the provider they belong to.

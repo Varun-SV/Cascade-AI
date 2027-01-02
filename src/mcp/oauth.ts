@@ -13,6 +13,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { checkReadConnection } from './directory.js';
 import { randomBytes } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -32,6 +33,8 @@ export interface McpOAuthState {
   clientInformation?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
   codeVerifier?: string;
+  readOnlyPreset?: string;
+  grantId?: string;
 }
 
 /** Pluggable persistence for a single server's OAuth state (differs per surface). */
@@ -49,6 +52,7 @@ export interface McpOAuthProviderOptions {
   redirect: (authorizationUrl: URL) => void | Promise<void>;
   clientName?: string;
   scope?: string;
+  checkGrant?: () => void;
   /** Fixed OAuth `state` (e.g. the cloud pending-flow key). Random if omitted. */
   state?: string;
 }
@@ -100,6 +104,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   async tokens(): Promise<OAuthTokens | undefined> {
+    this.opts.checkGrant?.();
     return (await this.loaded()).tokens;
   }
   async saveTokens(tokens: OAuthTokens): Promise<void> {
@@ -153,10 +158,23 @@ export class FileMcpOAuthStore implements McpOAuthStore {
  * is dead the transport would need a browser redirect, which a headless run
  * can't do — so `redirect` throws a clear "reconnect" message instead.
  */
-export function fileOAuthProvider(storePath: string): McpOAuthProvider {
+export function fileOAuthProvider(storePath: string, server?: { url?: string; readOnlyPreset?: string }): McpOAuthProvider {
+  const file = new FileMcpOAuthStore(storePath);
+  const grant = file.load();
+  const preset = checkReadConnection(grant?.readOnlyPreset, server?.url);
+  if (preset?.id !== server?.readOnlyPreset) throw new Error('This connection needs a new sign-in.');
+  const check = () => {
+    const state = file.load();
+    if (state?.grantId !== grant?.grantId || state?.readOnlyPreset !== preset?.id) {
+      throw new Error('The connected account has changed. Start a new run.');
+    }
+    return state;
+  };
   return new McpOAuthProvider({
     redirectUrl: 'http://127.0.0.1/callback', // unused by refresh
-    store: new FileMcpOAuthStore(storePath),
+    scope: preset?.scope,
+    checkGrant: preset ? check : undefined,
+    store: { load: check, save: state => { check(); file.save(state); } },
     redirect: () => { throw new Error('This MCP server needs re-authorization — run `cascade mcp connect` again.'); },
   });
 }
@@ -199,12 +217,12 @@ export function withOAuthStoreLock<T>(storePath: string, fn: () => Promise<T>): 
 
 /** Drive the OAuth flow to the point of a browser redirect (or already-authorized). */
 export function beginMcpOAuth(provider: OAuthClientProvider, serverUrl: string): Promise<'AUTHORIZED' | 'REDIRECT'> {
-  return auth(provider, { serverUrl }) as Promise<'AUTHORIZED' | 'REDIRECT'>;
+  return auth(provider, { serverUrl, scope: provider.clientMetadata.scope }) as Promise<'AUTHORIZED' | 'REDIRECT'>;
 }
 
 /** Complete the flow with the authorization code (saves tokens via the provider). */
 export async function completeMcpOAuth(provider: OAuthClientProvider, serverUrl: string, authorizationCode: string): Promise<void> {
-  await auth(provider, { serverUrl, authorizationCode });
+  await auth(provider, { serverUrl, authorizationCode, scope: provider.clientMetadata.scope });
 }
 
 /** The authorization server (issuer) protecting an MCP server, if it advertises one. */
@@ -252,11 +270,37 @@ export async function connectMcpWithLoopbackOAuth(opts: {
   scope?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
+  readOnlyPreset?: string;
 }): Promise<LoopbackOAuthResult> {
-  const listener = await startCallbackListener(opts);
+  const preset = checkReadConnection(opts.readOnlyPreset, opts.serverUrl);
+  const state = randomBytes(24).toString('hex');
+  const listener = await startCallbackListener({ ...opts, state });
+  if (preset) {
+    // A new loopback port needs a fresh registration. Only swap a working
+    // grant after the entire new exchange has succeeded.
+    let saved: McpOAuthState = {};
+    try {
+      const provider = new McpOAuthProvider({
+        state, redirectUrl: listener.redirectUri, clientName: opts.clientName,
+        scope: preset.scope, store: { load: () => saved, save: s => { saved = s; } },
+        redirect: url => {
+          if (url.protocol !== 'https:') throw new Error('Expected a secure sign-in URL.');
+          return opts.openUrl(url.toString());
+        },
+      });
+      if (await beginMcpOAuth(provider, preset.url) !== 'REDIRECT') throw new Error('The app did not offer sign-in.');
+      const code = await listener.waitForCode;
+      await completeMcpOAuth(provider, preset.url, code);
+      if (opts.signal?.aborted || !saved.tokens) throw new Error('App sign-in did not complete.');
+      const { tokens, clientInformation } = saved;
+      await opts.store.save({ tokens, clientInformation, readOnlyPreset: preset.id, grantId: randomBytes(16).toString('hex') });
+      return { tokens, clientInformation };
+    } finally { listener.close(); }
+  }
   const transport = new StreamableHTTPClientTransport(new URL(opts.serverUrl), {
     authProvider: new McpOAuthProvider({
       redirectUrl: listener.redirectUri,
+      state,
       store: opts.store,
       redirect: (url) => opts.openUrl(url.toString()),
       clientName: opts.clientName,
@@ -293,14 +337,20 @@ interface CallbackListener {
   close: () => void;
 }
 
-function startCallbackListener(opts: { signal?: AbortSignal; timeoutMs?: number }): Promise<CallbackListener> {
+function startCallbackListener(opts: { signal?: AbortSignal; timeoutMs?: number; state: string }): Promise<CallbackListener> {
   return new Promise((resolveListener, rejectListener) => {
     let resolveCode!: (code: string) => void;
     let rejectCode!: (err: Error) => void;
     const waitForCode = new Promise<string>((res, rej) => { resolveCode = res; rejectCode = rej; });
 
+    // Discovery can still be pending when the listener is cancelled.
+    void waitForCode.catch(() => {});
     let server: http.Server;
-    const close = () => { try { server?.close(); } catch { /* already closed */ } };
+    const close = () => {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', cancel);
+      try { server?.close(); } catch { /* already closed */ }
+    };
     const timer = setTimeout(() => { rejectCode(new Error('Authorization timed out.')); close(); }, opts.timeoutMs ?? 5 * 60_000);
     timer.unref?.();
     const settle = (code: string) => { clearTimeout(timer); resolveCode(code); };
@@ -309,6 +359,7 @@ function startCallbackListener(opts: { signal?: AbortSignal; timeoutMs?: number 
     server = http.createServer((req, res) => {
       const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
       if (reqUrl.pathname !== '/callback') { res.writeHead(404).end(); return; }
+      if (reqUrl.searchParams.get('state') !== opts.state) { res.writeHead(400).end('Invalid sign-in state.'); return; }
       const code = reqUrl.searchParams.get('code');
       const err = reqUrl.searchParams.get('error');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -321,10 +372,13 @@ function startCallbackListener(opts: { signal?: AbortSignal; timeoutMs?: number 
       settle(code);
     });
 
-    opts.signal?.addEventListener('abort', () => { fail(new Error('Authorization cancelled.')); close(); }, { once: true });
+    const cancel = () => { fail(new Error('Authorization cancelled.')); close(); };
+    if (opts.signal?.aborted) { close(); rejectListener(new Error('Authorization cancelled.')); return; }
     server.on('error', (e) => { clearTimeout(timer); rejectListener(e); });
     server.listen(0, '127.0.0.1', () => {
       const port = (server.address() as AddressInfo).port;
+      opts.signal?.addEventListener('abort', cancel, { once: true });
+      if (opts.signal?.aborted) cancel();
       resolveListener({ redirectUri: `http://127.0.0.1:${port}/callback`, waitForCode, close });
     });
   });

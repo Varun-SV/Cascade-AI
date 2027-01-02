@@ -54,6 +54,8 @@ import { GeminiProvider } from '../../providers/gemini.js';
 import { AnthropicProvider } from '../../providers/anthropic.js';
 import { OllamaProvider } from '../../providers/ollama.js';
 import { OpenAICompatibleProvider } from '../../providers/openai-compatible.js';
+import { HuggingFaceProvider } from '../../providers/huggingface.js';
+import { appAction, connectionsText, huggingFaceAction } from '../commands/connections.js';
 import { ChatGptProvider } from '../../providers/chatgpt.js';
 import { CopilotProvider } from '../../providers/copilot.js';
 import { OpenRouterProvider } from '../../providers/openrouter.js';
@@ -358,6 +360,7 @@ async function refreshModelCache(store: MemoryStore, providers: CascadeConfig['p
       else if (provider.type === 'ollama') instance = new OllamaProvider(provider, dummyModel);
       else if (provider.type === 'openai-compatible') instance = new OpenAICompatibleProvider(provider, dummyModel);
       else if (provider.type === 'openrouter') instance = new OpenRouterProvider(provider, dummyModel);
+      else if (provider.type === 'huggingface') instance = new HuggingFaceProvider(provider, dummyModel);
       else if (provider.type === 'chatgpt') instance = new ChatGptProvider(provider, dummyModel);
       else if (provider.type === 'copilot') instance = new CopilotProvider(provider, dummyModel, { signIn: copilotSignIn() });
       else if (provider.type === 'azure') {
@@ -644,7 +647,8 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
     if (sel.kind === 'auto') {
       delete (config.models as Record<string, string | undefined>)[tierKey];
     } else {
-      (config.models as Record<string, string | undefined>)[tierKey] = `${sel.provider}:${sel.modelId}`;
+      (config.models as Record<string, string | undefined>)[tierKey] = sel.provider === 'huggingface' && sel.modelId.startsWith('huggingface:')
+        ? sel.modelId : `${sel.provider}:${sel.modelId}`;
     }
 
     // Hot-swap the live router — best-effort.
@@ -900,6 +904,17 @@ export function Repl({ config, workspacePath, themeName, initialPrompt, identity
         return signInHere(progress);
       }
       case 'logout': return signOutHere();
+      case 'connections': return connectionsText(config);
+      case 'app-connect': case 'app-disconnect':
+      case 'huggingface-signin': case 'huggingface-status': case 'huggingface-signout': {
+        try {
+          const result = item.action.startsWith('app-')
+            ? await appAction(item.action.slice(4), item.id.replace(/-disconnect$/, ''), workspacePath, progress)
+            : await huggingFaceAction(item.action.slice('huggingface-'.length), progress);
+          if (item.action !== 'huggingface-status') await reloadConfig();
+          return result;
+        } catch { return 'Connection failed. Check app permissions and try again.'; }
+      }
       case 'chatgpt-signin': {
         const text = await signInChatGpt(progress);
         // The plan row is derived from the sign-in: take it into the live session.
@@ -2287,7 +2302,7 @@ async function validateConfiguredModels(config: CascadeConfig): Promise<string |
 export function inferProviderFromModelId(id: string, providers: CascadeConfig['providers']): ProviderType | null {
   if (id.includes(':')) {
     const prefix = id.split(':')[0]!.toLowerCase();
-    const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot'];
+    const validProviders = ['anthropic', 'openai', 'gemini', 'azure', 'openai-compatible', 'openrouter', 'ollama', 'chatgpt', 'copilot', 'huggingface'];
     if (validProviders.includes(prefix)) {
       return prefix as ProviderType;
     }

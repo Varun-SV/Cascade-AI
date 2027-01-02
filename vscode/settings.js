@@ -19,7 +19,7 @@ const providers = [
     list: (key, base) => [base + '/models', bearer(key)] },
 ];
 /** All that Cascade can use, also on this computer. */
-const providerNames = { chatgpt: 'ChatGPT plan', copilot: 'GitHub Copilot', anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini',
+const providerNames = { huggingface: 'Hugging Face', chatgpt: 'ChatGPT plan', copilot: 'GitHub Copilot', anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini',
   openrouter: 'OpenRouter', ollama: 'Ollama', azure: 'Azure OpenAI', 'openai-compatible': 'Another service' };
 const kindOf = type => providers.find(p => p.type === type);
 

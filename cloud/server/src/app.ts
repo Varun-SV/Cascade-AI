@@ -58,6 +58,7 @@ import { registerShareRoutes } from './shares.js';
 import { registerScheduleRoutes, type ScheduleRunner } from './schedules.js';
 import { Notifier, registerPushRoutes } from './push.js';
 import { registerAppAccessRoutes } from './app-access.js';
+import { registerHuggingFace, huggingFaceOffered } from './huggingface.js';
 import { copilotAccounts, registerCopilotRoutes } from './copilot.js';
 import { registerAppOAuthRoutes } from './app-oauth.js';
 
@@ -310,6 +311,7 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
       googleClientId: env.GOOGLE_CLIENT_ID ?? null,
       devLoginEnabled: env.CLOUD_DEV_BYPASS,
       // Whether a person can connect their own GitHub Copilot plan here (copilot.ts).
+      huggingface: huggingFaceOffered(env),
       copilot: copilotAccounts(env, store).offered,
       // Whether a user's own device can serve their runs a browser here.
       browserRelay: Boolean(options.browserRelay),
@@ -985,6 +987,7 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
 
     const name = (typeof body.name === 'string' && body.name.trim() ? body.name.trim() : connector?.name || '').slice(0, 80);
     const rawUrl = typeof body.url === 'string' && body.url.trim() ? body.url.trim() : connector?.url ?? '';
+    if (connector?.readOnly) { res.status(400).json({ error: 'Use browser sign-in for a read-only connection.' }); return; }
     const token = typeof body.token === 'string' ? body.token.trim() : '';
     if (!name) { res.status(400).json({ error: 'A name is required.' }); return; }
 
@@ -1087,11 +1090,17 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
     if (connectorId && !connector) { res.status(400).json({ error: 'Unknown connector' }); return; }
     const name = (typeof body.name === 'string' && body.name.trim() ? body.name.trim() : connector?.name || '').slice(0, 80);
     const rawUrl = typeof body.url === 'string' && body.url.trim() ? body.url.trim() : connector?.url ?? '';
+    const reconnectId = typeof body.reconnectId === 'string' ? body.reconnectId : undefined;
+    if (reconnectId && (!connector || (!connector.readOnly && connector.id !== 'atlassian') ||
+      !store.listMcpServers(userId).some(s => s.id === reconnectId && s.connectorId === connector.id))) {
+      res.status(400).json({ error: 'Unknown connection.' }); return;
+    }
+    if ((connector?.readOnly || reconnectId) && rawUrl !== connector?.url) { res.status(400).json({ error: 'This app uses a fixed address.' }); return; }
     if (!name) { res.status(400).json({ error: 'A name is required.' }); return; }
     const valid = validateRemoteMcpUrl(rawUrl);
     if (!valid.ok) { res.status(400).json({ error: valid.reason }); return; }
     try {
-      const started = await mcpOAuthFlows.start({ serverUrl: valid.url, name, connectorId, userId, redirectUrl: mcpCallbackUrl });
+      const started = await mcpOAuthFlows.start({ reconnectId, serverUrl: valid.url, name, connectorId, userId, redirectUrl: mcpCallbackUrl });
       // null → the server doesn't advertise OAuth; the client falls back to a pasted token.
       if (!started) { res.json({ oauth: false }); return; }
       res.json({ oauth: true, authorizeUrl: started.authorizeUrl });
@@ -1102,18 +1111,23 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
 
   // Top-level browser redirect back from the authorization server. Bound to the
   // user via the pending flow (captured under the session at /start); `state` is
-  // the CSRF + lookup key. No session cookie is required here.
-  app.get('/api/mcp/oauth/callback', async (req, res) => {
+  // the CSRF + lookup key. Directory connections must still have the same user.
+  app.get('/api/mcp/oauth/callback', sessionMiddleware(env.SESSION_SECRET, false), async (req: AuthedRequest, res) => {
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     const code = typeof req.query['code'] === 'string' ? req.query['code'] : '';
     const state = typeof req.query['state'] === 'string' ? req.query['state'] : '';
     const backTo = `${env.WEB_ORIGIN.replace(/\/$/, '')}/`;
-    if (!code || !state) { res.redirect(`${backTo}?mcp=error`); return; }
+    if (!code || !state || req.query['error']) { mcpOAuthFlows.cancel(state); res.redirect(`${backTo}?mcp=error`); return; }
     try {
-      const done = await mcpOAuthFlows.finish({ state, code });
-      store.addMcpServer({
-        userId: done.userId, name: done.name, url: done.serverUrl,
-        connectorId: done.connectorId, oauthJson: encodeOAuthBlob(done.stored, env.SESSION_SECRET),
-      });
+      const done = await mcpOAuthFlows.finish({ state, code, userId: req.session?.userId });
+      const oauthJson = encodeOAuthBlob(done.stored, env.SESSION_SECRET);
+      if (done.reconnectId) {
+        if (!done.connectorId || !store.reconnectMcpServer(done.reconnectId, done.userId, done.connectorId, done.serverUrl, oauthJson)) {
+          res.redirect(`${backTo}?mcp=error`); return;
+        }
+      } else {
+        store.addMcpServer({ userId: done.userId, name: done.name, url: done.serverUrl, connectorId: done.connectorId, oauthJson });
+      }
       res.redirect(`${backTo}?mcp=connected`);
     } catch {
       res.redirect(`${backTo}?mcp=error`);
@@ -1825,6 +1839,7 @@ export function createApp(env: CloudEnv, store: CloudStore, options: CreateAppOp
   // Sign in with Cascade: OAuth for outside apps. See app-oauth.ts.
   registerAppOAuthRoutes(app, env, store);
   // A person's own GitHub Copilot plan for their runs. See copilot.ts.
+  registerHuggingFace(app, env, store);
   registerCopilotRoutes(app, env, store);
   registerProjectRoutes(app, env, store);
   registerShareRoutes(app, env, store);
