@@ -5,6 +5,17 @@ All notable changes to Cascade AI are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.11.0 - 2027-01-02
+
+### Added
+- **Connections** brings model accounts and apps into one searchable directory. Open **Settings → Connections** on desktop, **Account → Connections** on the web, or **Cascade AI → Connections** in VS Code. In the terminal, run `cascade connections list`.
+- **Hugging Face** sign-in lets you choose models with tool support. On a computer without a browser, try `cascade huggingface signin --device`. Model use can incur charges on your Hugging Face account.
+- **Read-only connections** for GitLab, Linear, Notion, Sentry and Atlassian let Cascade look up issues, pages and other work items. Choose which tools to allow. These connections stay read-only even during Complete Autonomous. In the local VS Code sidebar, enable each app separately.
+
+### Changed
+- New Atlassian connections use the v2 endpoint. On the web, reconnect an existing account to upgrade in place and keep your disabled tools.
+- See the [Connections guide](https://github.com/Varun-SV/Cascade-AI/blob/v1.11.0/docs/connections.md) for setup, account permissions and how to disconnect.
+
 ## 1.10.0 - 2027-01-01
 
 ### Added
