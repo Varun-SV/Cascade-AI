@@ -28,7 +28,7 @@
     "@xterm/xterm": "^5.5.0",
     "electron-updater": "^6.8.11",
     "fuse.js": "^7.0.0",
-    "katex": "^0.19.2",
+    "katex": "^0.19.6",
     "lucide-react": "^1.59.0",
     "mdast-util-from-markdown": "^2.0.3",
     "mdast-util-gfm": "^3.1.0",
